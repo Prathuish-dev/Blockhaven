@@ -1,0 +1,13 @@
+.git
+.gitignore
+.env
+.env.*
+*.md
+docker-compose*.yml
+Dockerfile
+**/bin
+**/obj
+client/node_modules
+client/public/js
+.vscode
+.idea
