@@ -74,6 +74,12 @@ tsc -p client                             # compile and type-check the client
 - Do not fake completion with stubs, hardcoded values or placeholder logic presented as finished.
 - Do not remove tests, suppress warnings or swallow exceptions just to make something pass.
 
+## Git workflow
+
+- Do not commit or push directly to `main`. After changes are verified in `Dev`, the user merges `Dev` into `main` manually.
+- Do not develop directly on `Dev`. Create a branch from `Dev` for each change, merge it back into `Dev` once finished, and verify it there before it is merged into `main`.
+- Update `AGENTS.md` **only** via the `command-for-agents` branch. Keep commits on `command-for-agents` limited to `AGENTS.md` changes.
+
 ## Working style
 
 - Make the smallest change that completes the task.
