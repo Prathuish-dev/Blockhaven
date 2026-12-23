@@ -3,44 +3,44 @@ export interface Mesh {
   readonly indexCount: number;
 }
 
-// Interleaved position (x, y, z) and face normal (nx, ny, nz).
+// Interleaved position (x, y, z), face normal (nx, ny, nz), and UV (u, v).
 // Each face uses counter-clockwise winding when viewed from outside.
 const CUBE_VERTICES = new Float32Array([
   // Front (+Z)
-  -0.5, -0.5,  0.5,  0,  0,  1,
-   0.5, -0.5,  0.5,  0,  0,  1,
-   0.5,  0.5,  0.5,  0,  0,  1,
-  -0.5,  0.5,  0.5,  0,  0,  1,
+  -0.5, -0.5,  0.5,  0,  0,  1,  0, 0,
+   0.5, -0.5,  0.5,  0,  0,  1,  1, 0,
+   0.5,  0.5,  0.5,  0,  0,  1,  1, 1,
+  -0.5,  0.5,  0.5,  0,  0,  1,  0, 1,
 
   // Back (-Z)
-   0.5, -0.5, -0.5,  0,  0, -1,
-  -0.5, -0.5, -0.5,  0,  0, -1,
-  -0.5,  0.5, -0.5,  0,  0, -1,
-   0.5,  0.5, -0.5,  0,  0, -1,
+   0.5, -0.5, -0.5,  0,  0, -1,  0, 0,
+  -0.5, -0.5, -0.5,  0,  0, -1,  1, 0,
+  -0.5,  0.5, -0.5,  0,  0, -1,  1, 1,
+   0.5,  0.5, -0.5,  0,  0, -1,  0, 1,
 
   // Right (+X)
-   0.5, -0.5,  0.5,  1,  0,  0,
-   0.5, -0.5, -0.5,  1,  0,  0,
-   0.5,  0.5, -0.5,  1,  0,  0,
-   0.5,  0.5,  0.5,  1,  0,  0,
+   0.5, -0.5,  0.5,  1,  0,  0,  0, 0,
+   0.5, -0.5, -0.5,  1,  0,  0,  1, 0,
+   0.5,  0.5, -0.5,  1,  0,  0,  1, 1,
+   0.5,  0.5,  0.5,  1,  0,  0,  0, 1,
 
   // Left (-X)
-  -0.5, -0.5, -0.5, -1,  0,  0,
-  -0.5, -0.5,  0.5, -1,  0,  0,
-  -0.5,  0.5,  0.5, -1,  0,  0,
-  -0.5,  0.5, -0.5, -1,  0,  0,
+  -0.5, -0.5, -0.5, -1,  0,  0,  0, 0,
+  -0.5, -0.5,  0.5, -1,  0,  0,  1, 0,
+  -0.5,  0.5,  0.5, -1,  0,  0,  1, 1,
+  -0.5,  0.5, -0.5, -1,  0,  0,  0, 1,
 
   // Top (+Y)
-  -0.5,  0.5,  0.5,  0,  1,  0,
-   0.5,  0.5,  0.5,  0,  1,  0,
-   0.5,  0.5, -0.5,  0,  1,  0,
-  -0.5,  0.5, -0.5,  0,  1,  0,
+  -0.5,  0.5,  0.5,  0,  1,  0,  0, 0,
+   0.5,  0.5,  0.5,  0,  1,  0,  1, 0,
+   0.5,  0.5, -0.5,  0,  1,  0,  1, 1,
+  -0.5,  0.5, -0.5,  0,  1,  0,  0, 1,
 
   // Bottom (-Y)
-  -0.5, -0.5, -0.5,  0, -1,  0,
-   0.5, -0.5, -0.5,  0, -1,  0,
-   0.5, -0.5,  0.5,  0, -1,  0,
-  -0.5, -0.5,  0.5,  0, -1,  0,
+  -0.5, -0.5, -0.5,  0, -1,  0,  0, 0,
+   0.5, -0.5, -0.5,  0, -1,  0,  1, 0,
+   0.5, -0.5,  0.5,  0, -1,  0,  1, 1,
+  -0.5, -0.5,  0.5,  0, -1,  0,  0, 1,
 ]);
 
 const CUBE_INDICES = new Uint16Array([
@@ -53,7 +53,7 @@ const CUBE_INDICES = new Uint16Array([
 ]);
 
 const BYTES_PER_FLOAT = Float32Array.BYTES_PER_ELEMENT;
-const STRIDE_BYTES = 6 * BYTES_PER_FLOAT;
+const STRIDE_BYTES = 8 * BYTES_PER_FLOAT;
 
 export function createCubeMesh(gl: WebGL2RenderingContext): Mesh {
   const vao = gl.createVertexArray();
@@ -80,6 +80,9 @@ export function createCubeMesh(gl: WebGL2RenderingContext): Mesh {
 
   gl.enableVertexAttribArray(1);
   gl.vertexAttribPointer(1, 3, gl.FLOAT, false, STRIDE_BYTES, 3 * BYTES_PER_FLOAT);
+
+  gl.enableVertexAttribArray(2);
+  gl.vertexAttribPointer(2, 2, gl.FLOAT, false, STRIDE_BYTES, 6 * BYTES_PER_FLOAT);
 
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, CUBE_INDICES, gl.STATIC_DRAW);

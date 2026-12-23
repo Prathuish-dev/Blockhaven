@@ -12,7 +12,7 @@ import {
   updateDoor,
 } from "./game/door.js";
 import { buildHouseLayout } from "./game/house.js";
-import { drawPlayer, updatePlayer } from "./game/player.js";
+import { drawPlayer, drawPlayerShadow, updatePlayer } from "./game/player.js";
 import { createInitialState } from "./game/state.js";
 import { World } from "./game/world.js";
 
@@ -48,16 +48,19 @@ function setPrompt(promptEl: HTMLElement | null, text: string | null): void {
   }
 }
 
-function collectSolids(
+function fillSolids(
+  out: AABB[],
   staticBoxes: readonly AABB[],
   doors: readonly { readonly status: "closed" | "opening" | "open" | "closing" }[],
-  getBox: (index: number) => AABB,
-): AABB[] {
-  const solids: AABB[] = [...staticBoxes];
-  for (let i = 0; i < doors.length; i += 1) {
-    solids.push(getBox(i));
+  getDoorBox: (index: number) => AABB,
+): void {
+  out.length = 0;
+  for (let i = 0; i < staticBoxes.length; i += 1) {
+    out.push(staticBoxes[i]);
   }
-  return solids;
+  for (let i = 0; i < doors.length; i += 1) {
+    out.push(getDoorBox(i));
+  }
 }
 
 function start(): void {
@@ -91,6 +94,10 @@ function start(): void {
     .filter((box) => box.solid && box.role !== "roof")
     .map((box) => box.bounds);
 
+  // Preallocated scratch buffers to avoid per-frame allocations.
+  const solidScratch: AABB[] = [];
+  const cameraTarget: [number, number, number] = [0, 0, 0];
+
   const resize = (): void => {
     const dpr = window.devicePixelRatio || 1;
     renderer.resize(window.innerWidth * dpr, window.innerHeight * dpr);
@@ -118,7 +125,8 @@ function start(): void {
 
       setPrompt(promptEl, promptText);
 
-      const solids = collectSolids(
+      fillSolids(
+        solidScratch,
         staticSolids,
         layout.doors,
         (index: number) => getDoorCollisionBox(layout.doors[index]),
@@ -135,7 +143,7 @@ function start(): void {
           cameraForwardXZ: camera.getForwardXZ(),
           cameraRightXZ: camera.getRightXZ(),
         },
-        solids,
+        solidScratch,
         fixedDtSeconds,
       );
     },
@@ -146,22 +154,36 @@ function start(): void {
         state.player.z,
       );
 
-      const occluders = collectSolids(
+      // 1. Shadow map pass (roof excluded when hidden so it stops casting a shadow)
+      renderer.beginShadowPass(state.player.x, state.player.z);
+      world.drawShadow(renderer, cubeMesh, isInsideHouse);
+      drawPlayerShadow(renderer, cubeMesh, state.player);
+      renderer.endShadowPass();
+
+      // 2. Camera update with wall raycast
+      fillSolids(
+        solidScratch,
         isInsideHouse ? staticSolidsWithoutRoof : staticSolids,
         layout.doors,
         (index: number) => getDoorCollisionBox(layout.doors[index]),
       );
 
-      const target = [state.player.x, state.player.y + 1.55, state.player.z] as const;
-      const viewProjection = camera.getViewProjectionMatrix(
-        target,
-        renderer.aspect,
-        occluders,
-      );
+      cameraTarget[0] = state.player.x;
+      cameraTarget[1] = state.player.y + 1.55;
+      cameraTarget[2] = state.player.z;
+      camera.update(cameraTarget, renderer.aspect, solidScratch);
 
-      renderer.beginFrame(viewProjection);
-      world.draw(renderer, cubeMesh, isInsideHouse);
-      drawPlayer(renderer, cubeMesh, state.player);
+      // 3. Sky + main lit pass
+      renderer.beginMainPass(
+        camera.viewProjection,
+        camera.eye,
+        camera.right,
+        camera.up,
+        camera.forward,
+        camera.tanHalfFov,
+      );
+      world.draw(renderer, cubeMesh, renderer.textures, isInsideHouse);
+      drawPlayer(renderer, cubeMesh, renderer.textures, state.player);
     },
   );
 

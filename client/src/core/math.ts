@@ -29,17 +29,20 @@ function normalize(v: Vec3): Vec3 {
   return [v[0] / len, v[1] / len, v[2] / len];
 }
 
-export function identity(): Mat4 {
-  const m = new Float32Array(16);
-  m[0] = 1;
-  m[5] = 1;
-  m[10] = 1;
-  m[15] = 1;
-  return m;
+export function setIdentity(out: Mat4): Mat4 {
+  out.fill(0);
+  out[0] = 1;
+  out[5] = 1;
+  out[10] = 1;
+  out[15] = 1;
+  return out;
 }
 
-export function multiply(a: Mat4, b: Mat4): Mat4 {
-  const out = new Float32Array(16);
+export function identity(): Mat4 {
+  return setIdentity(new Float32Array(16));
+}
+
+export function multiplyInto(out: Mat4, a: Mat4, b: Mat4): Mat4 {
   for (let col = 0; col < 4; col += 1) {
     const b0 = b[col * 4];
     const b1 = b[col * 4 + 1];
@@ -56,13 +59,18 @@ export function multiply(a: Mat4, b: Mat4): Mat4 {
   return out;
 }
 
-export function perspective(
+export function multiply(a: Mat4, b: Mat4): Mat4 {
+  return multiplyInto(new Float32Array(16), a, b);
+}
+
+export function perspectiveInto(
+  out: Mat4,
   fovRadians: number,
   aspect: number,
   near: number,
   far: number,
 ): Mat4 {
-  const out = new Float32Array(16);
+  out.fill(0);
   const f = 1 / Math.tan(fovRadians / 2);
   const invRange = 1 / (near - far);
 
@@ -74,21 +82,56 @@ export function perspective(
   return out;
 }
 
-export function lookAt(eye: Vec3, target: Vec3, up: Vec3): Mat4 {
+export function perspective(
+  fovRadians: number,
+  aspect: number,
+  near: number,
+  far: number,
+): Mat4 {
+  return perspectiveInto(new Float32Array(16), fovRadians, aspect, near, far);
+}
+
+export function orthoInto(
+  out: Mat4,
+  left: number,
+  right: number,
+  bottom: number,
+  top: number,
+  near: number,
+  far: number,
+): Mat4 {
+  out.fill(0);
+  const lr = 1 / (left - right);
+  const bt = 1 / (bottom - top);
+  const nf = 1 / (near - far);
+
+  out[0] = -2 * lr;
+  out[5] = -2 * bt;
+  out[10] = 2 * nf;
+  out[12] = (left + right) * lr;
+  out[13] = (top + bottom) * bt;
+  out[14] = (far + near) * nf;
+  out[15] = 1;
+  return out;
+}
+
+export function lookAtInto(out: Mat4, eye: Vec3, target: Vec3, up: Vec3): Mat4 {
   const zAxis = normalize(subtract(eye, target));
   const xAxis = normalize(cross(up, zAxis));
   const yAxis = cross(zAxis, xAxis);
 
-  const out = new Float32Array(16);
   out[0] = xAxis[0];
   out[1] = yAxis[0];
   out[2] = zAxis[0];
+  out[3] = 0;
   out[4] = xAxis[1];
   out[5] = yAxis[1];
   out[6] = zAxis[1];
+  out[7] = 0;
   out[8] = xAxis[2];
   out[9] = yAxis[2];
   out[10] = zAxis[2];
+  out[11] = 0;
   out[12] = -dot(xAxis, eye);
   out[13] = -dot(yAxis, eye);
   out[14] = -dot(zAxis, eye);
@@ -96,8 +139,12 @@ export function lookAt(eye: Vec3, target: Vec3, up: Vec3): Mat4 {
   return out;
 }
 
-export function rotateX(angleRadians: number): Mat4 {
-  const out = identity();
+export function lookAt(eye: Vec3, target: Vec3, up: Vec3): Mat4 {
+  return lookAtInto(new Float32Array(16), eye, target, up);
+}
+
+export function rotateXInto(out: Mat4, angleRadians: number): Mat4 {
+  setIdentity(out);
   const c = Math.cos(angleRadians);
   const s = Math.sin(angleRadians);
   out[5] = c;
@@ -107,8 +154,12 @@ export function rotateX(angleRadians: number): Mat4 {
   return out;
 }
 
-export function rotateY(angleRadians: number): Mat4 {
-  const out = identity();
+export function rotateX(angleRadians: number): Mat4 {
+  return rotateXInto(new Float32Array(16), angleRadians);
+}
+
+export function rotateYInto(out: Mat4, angleRadians: number): Mat4 {
+  setIdentity(out);
   const c = Math.cos(angleRadians);
   const s = Math.sin(angleRadians);
   out[0] = c;
@@ -118,18 +169,30 @@ export function rotateY(angleRadians: number): Mat4 {
   return out;
 }
 
-export function translate(tx: number, ty: number, tz: number): Mat4 {
-  const out = identity();
+export function rotateY(angleRadians: number): Mat4 {
+  return rotateYInto(new Float32Array(16), angleRadians);
+}
+
+export function translateInto(out: Mat4, tx: number, ty: number, tz: number): Mat4 {
+  setIdentity(out);
   out[12] = tx;
   out[13] = ty;
   out[14] = tz;
   return out;
 }
 
-export function scale(sx: number, sy: number, sz: number): Mat4 {
-  const out = identity();
+export function translate(tx: number, ty: number, tz: number): Mat4 {
+  return translateInto(new Float32Array(16), tx, ty, tz);
+}
+
+export function scaleInto(out: Mat4, sx: number, sy: number, sz: number): Mat4 {
+  setIdentity(out);
   out[0] = sx;
   out[5] = sy;
   out[10] = sz;
   return out;
+}
+
+export function scale(sx: number, sy: number, sz: number): Mat4 {
+  return scaleInto(new Float32Array(16), sx, sy, sz);
 }

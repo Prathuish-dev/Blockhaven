@@ -1,6 +1,15 @@
-import { type Mat4, type Vec3, multiply, rotateX, rotateY, scale, translate } from "../core/math.js";
+import {
+  type Mat4,
+  type Vec3,
+  multiplyInto,
+  rotateXInto,
+  rotateYInto,
+  scaleInto,
+  translateInto,
+} from "../core/math.js";
 import { type Mesh } from "../core/mesh.js";
 import { type Renderer } from "../core/renderer.js";
+import { type TextureSet } from "../core/textures.js";
 import { type AABB, moveAndSlideXZ } from "./collision.js";
 import { type PlayerState } from "./state.js";
 
@@ -22,7 +31,16 @@ const PLAYER_HEIGHT = 1.8;
 const SKIN_COLOR: Vec3 = [0.92, 0.76, 0.62];
 const SHIRT_COLOR: Vec3 = [0.22, 0.55, 0.85];
 const PANTS_COLOR: Vec3 = [0.2, 0.25, 0.4];
-const EYE_COLOR: Vec3 = [0.1, 0.12, 0.16];
+
+// Scratch matrices for zero-allocation per-frame player drawing.
+const tmpTranslate: Mat4 = new Float32Array(16);
+const tmpRotate: Mat4 = new Float32Array(16);
+const tmpScale: Mat4 = new Float32Array(16);
+const tmpRoot: Mat4 = new Float32Array(16);
+const tmpPivot: Mat4 = new Float32Array(16);
+const tmpRotated: Mat4 = new Float32Array(16);
+const tmpOffset: Mat4 = new Float32Array(16);
+const tmpPart: Mat4 = new Float32Array(16);
 
 function wrapAngle(angle: number): number {
   return Math.atan2(Math.sin(angle), Math.cos(angle));
@@ -77,46 +95,80 @@ export function updatePlayer(
   }
 }
 
-function drawLimb(
-  renderer: Renderer,
-  cubeMesh: Mesh,
-  root: Mat4,
+function computeRoot(player: PlayerState): void {
+  translateInto(tmpTranslate, player.x, player.y, player.z);
+  rotateYInto(tmpRotate, player.yaw);
+  multiplyInto(tmpRoot, tmpTranslate, tmpRotate);
+}
+
+function computeLimbModel(
   pivotX: number,
   pivotY: number,
   swingAngle: number,
   width: number,
   height: number,
   depth: number,
-  color: Vec3,
-): void {
-  const pivot = multiply(root, translate(pivotX, pivotY, 0));
-  const rotated = multiply(pivot, rotateX(swingAngle));
-  const offset = multiply(rotated, translate(0, -height * 0.5, 0));
-  const model = multiply(offset, scale(width, height, depth));
-  renderer.draw(cubeMesh, model, color);
+): Mat4 {
+  translateInto(tmpTranslate, pivotX, pivotY, 0);
+  multiplyInto(tmpPivot, tmpRoot, tmpTranslate);
+
+  rotateXInto(tmpRotate, swingAngle);
+  multiplyInto(tmpRotated, tmpPivot, tmpRotate);
+
+  translateInto(tmpTranslate, 0, -height * 0.5, 0);
+  multiplyInto(tmpOffset, tmpRotated, tmpTranslate);
+
+  scaleInto(tmpScale, width, height, depth);
+  multiplyInto(tmpPart, tmpOffset, tmpScale);
+  return tmpPart;
 }
 
-export function drawPlayer(renderer: Renderer, cubeMesh: Mesh, player: PlayerState): void {
-  const root = multiply(translate(player.x, player.y, player.z), rotateY(player.yaw));
+function computeBoxModel(
+  offsetY: number,
+  width: number,
+  height: number,
+  depth: number,
+): Mat4 {
+  translateInto(tmpTranslate, 0, offsetY, 0);
+  multiplyInto(tmpOffset, tmpRoot, tmpTranslate);
+
+  scaleInto(tmpScale, width, height, depth);
+  multiplyInto(tmpPart, tmpOffset, tmpScale);
+  return tmpPart;
+}
+
+export function drawPlayerShadow(renderer: Renderer, cubeMesh: Mesh, player: PlayerState): void {
+  computeRoot(player);
+  const swing = Math.sin(player.walkPhase) * SWING_AMPLITUDE * player.swingAmount;
+
+  renderer.drawShadow(cubeMesh, computeLimbModel(-0.14, 0.7, swing, 0.24, 0.7, 0.24));
+  renderer.drawShadow(cubeMesh, computeLimbModel(0.14, 0.7, -swing, 0.24, 0.7, 0.24));
+  renderer.drawShadow(cubeMesh, computeBoxModel(1.06, 0.52, 0.72, 0.28));
+  renderer.drawShadow(cubeMesh, computeLimbModel(-0.38, 1.38, -swing, 0.2, 0.66, 0.2));
+  renderer.drawShadow(cubeMesh, computeLimbModel(0.38, 1.38, swing, 0.2, 0.66, 0.2));
+  renderer.drawShadow(cubeMesh, computeBoxModel(1.66, 0.48, 0.48, 0.48));
+}
+
+export function drawPlayer(
+  renderer: Renderer,
+  cubeMesh: Mesh,
+  textures: TextureSet,
+  player: PlayerState,
+): void {
+  computeRoot(player);
   const swing = Math.sin(player.walkPhase) * SWING_AMPLITUDE * player.swingAmount;
 
   // Legs (hips at y = 0.70, feet touch y = 0)
-  drawLimb(renderer, cubeMesh, root, -0.14, 0.7, swing, 0.24, 0.7, 0.24, PANTS_COLOR);
-  drawLimb(renderer, cubeMesh, root, 0.14, 0.7, -swing, 0.24, 0.7, 0.24, PANTS_COLOR);
+  renderer.draw(cubeMesh, computeLimbModel(-0.14, 0.7, swing, 0.24, 0.7, 0.24), PANTS_COLOR, textures.white, 0);
+  renderer.draw(cubeMesh, computeLimbModel(0.14, 0.7, -swing, 0.24, 0.7, 0.24), PANTS_COLOR, textures.white, 0);
 
   // Torso
-  const torsoModel = multiply(root, multiply(translate(0, 1.06, 0), scale(0.52, 0.72, 0.28)));
-  renderer.draw(cubeMesh, torsoModel, SHIRT_COLOR);
+  renderer.draw(cubeMesh, computeBoxModel(1.06, 0.52, 0.72, 0.28), SHIRT_COLOR, textures.white, 0);
 
   // Arms (shoulders at y = 1.38)
-  drawLimb(renderer, cubeMesh, root, -0.38, 1.38, -swing, 0.2, 0.66, 0.2, SKIN_COLOR);
-  drawLimb(renderer, cubeMesh, root, 0.38, 1.38, swing, 0.2, 0.66, 0.2, SKIN_COLOR);
+  renderer.draw(cubeMesh, computeLimbModel(-0.38, 1.38, -swing, 0.2, 0.66, 0.2), SKIN_COLOR, textures.white, 0);
+  renderer.draw(cubeMesh, computeLimbModel(0.38, 1.38, swing, 0.2, 0.66, 0.2), SKIN_COLOR, textures.white, 0);
 
-  // Head
-  const headModel = multiply(root, multiply(translate(0, 1.66, 0), scale(0.48, 0.48, 0.48)));
-  renderer.draw(cubeMesh, headModel, SKIN_COLOR);
-
-  // Eyes bar on local +Z face to show facing direction clearly
-  const eyesModel = multiply(root, multiply(translate(0, 1.7, 0.245), scale(0.32, 0.08, 0.03)));
-  renderer.draw(cubeMesh, eyesModel, EYE_COLOR);
+  // Head with face texture on front (+Z) face only (no extra geometry)
+  renderer.draw(cubeMesh, computeBoxModel(1.66, 0.48, 0.48, 0.48), SKIN_COLOR, textures.face, 0, true);
 }
