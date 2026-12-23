@@ -1,5 +1,11 @@
-import { multiply, rotateX, rotateY } from "./core/math.js";
+import { OrbitCamera } from "./core/camera.js";
+import { Input } from "./core/input.js";
+import { GameLoop } from "./core/loop.js";
+import { createCubeMesh } from "./core/mesh.js";
 import { Renderer } from "./core/renderer.js";
+import { drawPlayer, updatePlayer } from "./game/player.js";
+import { createInitialState } from "./game/state.js";
+import { World } from "./game/world.js";
 
 function showError(message: string): void {
   const canvas = document.getElementById("viewport");
@@ -32,6 +38,12 @@ function start(): void {
     return;
   }
 
+  const cubeMesh = createCubeMesh(renderer.gl);
+  const input = new Input();
+  const camera = new OrbitCamera(canvas);
+  const state = createInitialState();
+  const world = new World();
+
   const resize = (): void => {
     const dpr = window.devicePixelRatio || 1;
     renderer.resize(window.innerWidth * dpr, window.innerHeight * dpr);
@@ -40,24 +52,33 @@ function start(): void {
   window.addEventListener("resize", resize);
   resize();
 
-  let startTimeMs: number | null = null;
+  const loop = new GameLoop(
+    (fixedDtSeconds: number): void => {
+      const forward = (input.isHeld("KeyW") ? 1 : 0) - (input.isHeld("KeyS") ? 1 : 0);
+      const right = (input.isHeld("KeyD") ? 1 : 0) - (input.isHeld("KeyA") ? 1 : 0);
 
-  const frame = (timestampMs: number): void => {
-    if (startTimeMs === null) {
-      startTimeMs = timestampMs;
-    }
+      updatePlayer(
+        state.player,
+        {
+          forward,
+          right,
+          cameraForwardXZ: camera.getForwardXZ(),
+          cameraRightXZ: camera.getRightXZ(),
+        },
+        fixedDtSeconds,
+      );
+    },
+    (): void => {
+      const target = [state.player.x, state.player.y + 1.15, state.player.z] as const;
+      const viewProjection = camera.getViewProjectionMatrix(target, renderer.aspect);
 
-    const elapsedSeconds = (timestampMs - startTimeMs) * 0.001;
-    const model = multiply(
-      rotateY(elapsedSeconds * 0.9),
-      rotateX(elapsedSeconds * 0.55),
-    );
+      renderer.beginFrame(viewProjection);
+      world.draw(renderer, cubeMesh);
+      drawPlayer(renderer, cubeMesh, state.player);
+    },
+  );
 
-    renderer.draw(model);
-    window.requestAnimationFrame(frame);
-  };
-
-  window.requestAnimationFrame(frame);
+  loop.start();
 }
 
 start();

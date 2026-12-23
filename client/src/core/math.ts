@@ -125,3 +125,11 @@ export function translate(tx: number, ty: number, tz: number): Mat4 {
   out[14] = tz;
   return out;
 }
+
+export function scale(sx: number, sy: number, sz: number): Mat4 {
+  const out = identity();
+  out[0] = sx;
+  out[5] = sy;
+  out[10] = sz;
+  return out;
+}
