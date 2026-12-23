@@ -1,16 +1,10 @@
 import { type Vec3 } from "./math.js";
 import { createProgram } from "./shader.js";
 
-// Shared sky horizon color (sRGB); renderer distance fog matches this exactly.
-export const SKY_HORIZON_COLOR: Vec3 = [0.76, 0.85, 0.95];
-export const SKY_ZENITH_COLOR: Vec3 = [0.24, 0.5, 0.86];
-export const SKY_GROUND_COLOR: Vec3 = [0.46, 0.44, 0.38];
-
 const SKY_VERTEX_SHADER = `#version 300 es
 out vec2 vNdc;
 
 void main() {
-  // Fullscreen triangle from gl_VertexID (no vertex buffer needed).
   vec2 pos = vec2(
     gl_VertexID == 1 ? 3.0 : -1.0,
     gl_VertexID == 2 ? 3.0 : -1.0
@@ -31,9 +25,11 @@ uniform vec3 uCameraForward;
 uniform float uTanHalfFov;
 uniform float uAspect;
 uniform vec3 uSunDirection;
+uniform vec3 uMoonDirection;
 uniform vec3 uZenithColor;
 uniform vec3 uHorizonColor;
 uniform vec3 uGroundColor;
+uniform float uStarVisibility;
 
 out vec4 fragColor;
 
@@ -48,6 +44,12 @@ vec3 toneMapACES(vec3 x) {
   const float d = 0.59;
   const float e = 0.14;
   return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+}
+
+float hash31(vec3 p) {
+  p = fract(p * 0.1031);
+  p += dot(p, p.yzx + 33.33);
+  return fract((p.x + p.y) * p.z);
 }
 
 void main() {
@@ -70,12 +72,36 @@ void main() {
     skyColor = mix(horizon, ground, t);
   }
 
-  // Sun disc + subtle halo
+  // Stars (fade in at night, above horizon only)
+  if (uStarVisibility > 0.01 && dir.y > 0.02) {
+    vec3 cell = floor(dir * 160.0);
+    float starRand = hash31(cell);
+    if (starRand > 0.994) {
+      float brightness = (starRand - 0.994) / 0.006;
+      float horizonFade = smoothstep(0.02, 0.25, dir.y);
+      skyColor += vec3(0.88, 0.92, 1.0) * brightness * uStarVisibility * horizonFade * 1.4;
+    }
+  }
+
+  // Sun disc + warm halo
   vec3 sunDir = normalize(uSunDirection);
-  float sunCos = max(dot(dir, sunDir), 0.0);
-  float halo = pow(sunCos, 64.0) * 0.45;
-  float disc = smoothstep(0.9985, 0.9993, sunCos);
-  skyColor += vec3(1.0, 0.92, 0.75) * halo + vec3(3.0, 2.7, 2.1) * disc;
+  if (sunDir.y > -0.15) {
+    float sunVis = smoothstep(-0.15, 0.05, sunDir.y);
+    float sunCos = max(dot(dir, sunDir), 0.0);
+    float sunHalo = pow(sunCos, 64.0) * 0.45 * sunVis;
+    float sunDisc = smoothstep(0.9985, 0.9993, sunCos) * sunVis;
+    skyColor += vec3(1.0, 0.92, 0.72) * sunHalo + vec3(3.2, 2.7, 2.0) * sunDisc;
+  }
+
+  // Moon disc + cool halo (opposite the sun)
+  vec3 moonDir = normalize(uMoonDirection);
+  if (moonDir.y > -0.15) {
+    float moonVis = smoothstep(-0.15, 0.05, moonDir.y);
+    float moonCos = max(dot(dir, moonDir), 0.0);
+    float moonHalo = pow(moonCos, 96.0) * 0.2 * moonVis;
+    float moonDisc = smoothstep(0.9988, 0.9994, moonCos) * moonVis;
+    skyColor += vec3(0.6, 0.74, 1.0) * moonHalo + vec3(1.6, 1.75, 2.1) * moonDisc;
+  }
 
   vec3 mapped = toneMapACES(skyColor);
   vec3 srgb = pow(mapped, vec3(1.0 / 2.2));
@@ -90,8 +116,14 @@ export class Sky {
   private readonly forwardLoc: WebGLUniformLocation;
   private readonly tanHalfFovLoc: WebGLUniformLocation;
   private readonly aspectLoc: WebGLUniformLocation;
+  private readonly sunDirLoc: WebGLUniformLocation;
+  private readonly moonDirLoc: WebGLUniformLocation;
+  private readonly zenithLoc: WebGLUniformLocation;
+  private readonly horizonLoc: WebGLUniformLocation;
+  private readonly groundLoc: WebGLUniformLocation;
+  private readonly starVisLoc: WebGLUniformLocation;
 
-  constructor(gl: WebGL2RenderingContext, sunDirection: Vec3) {
+  constructor(gl: WebGL2RenderingContext) {
     this.program = createProgram(gl, SKY_VERTEX_SHADER, SKY_FRAGMENT_SHADER);
 
     const rightLoc = gl.getUniformLocation(this.program, "uCameraRight");
@@ -100,9 +132,11 @@ export class Sky {
     const tanHalfFovLoc = gl.getUniformLocation(this.program, "uTanHalfFov");
     const aspectLoc = gl.getUniformLocation(this.program, "uAspect");
     const sunDirLoc = gl.getUniformLocation(this.program, "uSunDirection");
+    const moonDirLoc = gl.getUniformLocation(this.program, "uMoonDirection");
     const zenithLoc = gl.getUniformLocation(this.program, "uZenithColor");
     const horizonLoc = gl.getUniformLocation(this.program, "uHorizonColor");
     const groundLoc = gl.getUniformLocation(this.program, "uGroundColor");
+    const starVisLoc = gl.getUniformLocation(this.program, "uStarVisibility");
 
     if (
       rightLoc === null ||
@@ -111,9 +145,11 @@ export class Sky {
       tanHalfFovLoc === null ||
       aspectLoc === null ||
       sunDirLoc === null ||
+      moonDirLoc === null ||
       zenithLoc === null ||
       horizonLoc === null ||
-      groundLoc === null
+      groundLoc === null ||
+      starVisLoc === null
     ) {
       throw new Error("Failed to locate sky shader uniforms.");
     }
@@ -123,12 +159,12 @@ export class Sky {
     this.forwardLoc = forwardLoc;
     this.tanHalfFovLoc = tanHalfFovLoc;
     this.aspectLoc = aspectLoc;
-
-    gl.useProgram(this.program);
-    gl.uniform3f(sunDirLoc, sunDirection[0], sunDirection[1], sunDirection[2]);
-    gl.uniform3f(zenithLoc, SKY_ZENITH_COLOR[0], SKY_ZENITH_COLOR[1], SKY_ZENITH_COLOR[2]);
-    gl.uniform3f(horizonLoc, SKY_HORIZON_COLOR[0], SKY_HORIZON_COLOR[1], SKY_HORIZON_COLOR[2]);
-    gl.uniform3f(groundLoc, SKY_GROUND_COLOR[0], SKY_GROUND_COLOR[1], SKY_GROUND_COLOR[2]);
+    this.sunDirLoc = sunDirLoc;
+    this.moonDirLoc = moonDirLoc;
+    this.zenithLoc = zenithLoc;
+    this.horizonLoc = horizonLoc;
+    this.groundLoc = groundLoc;
+    this.starVisLoc = starVisLoc;
   }
 
   draw(
@@ -138,6 +174,12 @@ export class Sky {
     cameraForward: Vec3,
     tanHalfFov: number,
     aspect: number,
+    sunDir: Vec3,
+    moonDir: Vec3,
+    zenithColor: Vec3,
+    horizonColor: Vec3,
+    groundColor: Vec3,
+    starVisibility: number,
   ): void {
     gl.depthMask(false);
     gl.depthFunc(gl.LEQUAL);
@@ -147,6 +189,12 @@ export class Sky {
     gl.uniform3f(this.forwardLoc, cameraForward[0], cameraForward[1], cameraForward[2]);
     gl.uniform1f(this.tanHalfFovLoc, tanHalfFov);
     gl.uniform1f(this.aspectLoc, aspect);
+    gl.uniform3f(this.sunDirLoc, sunDir[0], sunDir[1], sunDir[2]);
+    gl.uniform3f(this.moonDirLoc, moonDir[0], moonDir[1], moonDir[2]);
+    gl.uniform3f(this.zenithLoc, zenithColor[0], zenithColor[1], zenithColor[2]);
+    gl.uniform3f(this.horizonLoc, horizonColor[0], horizonColor[1], horizonColor[2]);
+    gl.uniform3f(this.groundLoc, groundColor[0], groundColor[1], groundColor[2]);
+    gl.uniform1f(this.starVisLoc, starVisibility);
 
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 

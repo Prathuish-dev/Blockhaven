@@ -1,5 +1,7 @@
 export interface Mesh {
   readonly vao: WebGLVertexArrayObject;
+  readonly vertexBuffer: WebGLBuffer;
+  readonly indexBuffer: WebGLBuffer;
   readonly indexCount: number;
 }
 
@@ -92,6 +94,32 @@ export function createCubeMesh(gl: WebGL2RenderingContext): Mesh {
 
   return {
     vao,
+    vertexBuffer,
+    indexBuffer,
     indexCount: CUBE_INDICES.length,
   };
+}
+
+export function createCubeVao(gl: WebGL2RenderingContext, base: Mesh): WebGLVertexArrayObject {
+  const vao = gl.createVertexArray();
+  if (vao === null) {
+    throw new Error("Failed to create instanced vertex array object.");
+  }
+
+  gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, base.vertexBuffer);
+
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, STRIDE_BYTES, 0);
+
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 3, gl.FLOAT, false, STRIDE_BYTES, 3 * BYTES_PER_FLOAT);
+
+  gl.enableVertexAttribArray(2);
+  gl.vertexAttribPointer(2, 2, gl.FLOAT, false, STRIDE_BYTES, 6 * BYTES_PER_FLOAT);
+
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, base.indexBuffer);
+  gl.bindVertexArray(null);
+  gl.bindBuffer(gl.ARRAY_BUFFER, null);
+  return vao;
 }

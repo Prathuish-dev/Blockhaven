@@ -3,6 +3,8 @@ import { Input } from "./core/input.js";
 import { GameLoop } from "./core/loop.js";
 import { createCubeMesh } from "./core/mesh.js";
 import { Renderer } from "./core/renderer.js";
+import { ChunkManager } from "./game/chunks.js";
+import { createClouds, updateClouds } from "./game/clouds.js";
 import { type AABB, containsPointXZ } from "./game/collision.js";
 import {
   getDoorCollisionBox,
@@ -14,6 +16,13 @@ import {
 import { buildHouseLayout } from "./game/house.js";
 import { drawPlayer, drawPlayerShadow, updatePlayer } from "./game/player.js";
 import { createInitialState } from "./game/state.js";
+import {
+  createDayCycleState,
+  createWorldTime,
+  updateDayCycleState,
+  updateWorldTime,
+} from "./game/time.js";
+import { createWindState, updateWind } from "./game/wind.js";
 import { World } from "./game/world.js";
 
 function showError(message: string): void {
@@ -85,7 +94,16 @@ function start(): void {
   const camera = new OrbitCamera(canvas);
   const state = createInitialState();
   const layout = buildHouseLayout();
-  const world = new World(layout);
+  const chunks = new ChunkManager();
+  const world = new World(renderer.gl, layout, cubeMesh);
+  const worldTime = createWorldTime();
+  const dayCycle = createDayCycleState();
+  const wind = createWindState();
+  const clouds = createClouds();
+
+  chunks.seedAround(state.player.x, state.player.z);
+  world.rebuildChunkBatches(chunks);
+  chunks.consumeDirty();
 
   const staticSolids: readonly AABB[] = layout.boxes
     .filter((box) => box.solid)
@@ -108,6 +126,16 @@ function start(): void {
 
   const loop = new GameLoop(
     (fixedDtSeconds: number): void => {
+      // Debug key T toggles fast-forward day-night cycle
+      if (input.consumePress("KeyT")) {
+        worldTime.fastForward = !worldTime.fastForward;
+      }
+
+      updateWorldTime(worldTime, fixedDtSeconds);
+      updateDayCycleState(dayCycle, worldTime);
+      updateWind(wind, worldTime.elapsedSeconds);
+      updateClouds(clouds, wind, state.player.x, state.player.z, fixedDtSeconds);
+
       const interactPressed = input.consumePress("KeyE");
       let promptText: string | null = null;
 
@@ -125,12 +153,14 @@ function start(): void {
 
       setPrompt(promptEl, promptText);
 
+      // Spatial collision lookup: house solids + door + nearby chunk trunks/rocks
       fillSolids(
         solidScratch,
         staticSolids,
         layout.doors,
         (index: number) => getDoorCollisionBox(layout.doors[index]),
       );
+      chunks.collectNearbySolids(solidScratch, state.player.x, state.player.z, 2.5);
 
       const forward = (input.isHeld("KeyW") ? 1 : 0) - (input.isHeld("KeyS") ? 1 : 0);
       const right = (input.isHeld("KeyD") ? 1 : 0) - (input.isHeld("KeyA") ? 1 : 0);
@@ -146,17 +176,25 @@ function start(): void {
         solidScratch,
         fixedDtSeconds,
       );
+
+      chunks.update(state.player.x, state.player.z);
     },
     (): void => {
+      if (chunks.consumeDirty()) {
+        world.rebuildChunkBatches(chunks);
+      }
+      world.updateGrassBatch(chunks, state.player.x, state.player.z);
+      world.updateCloudBatch(clouds);
+
       const isInsideHouse = containsPointXZ(
         layout.interiorBounds,
         state.player.x,
         state.player.z,
       );
 
-      // 1. Shadow map pass (roof excluded when hidden so it stops casting a shadow)
-      renderer.beginShadowPass(state.player.x, state.player.z);
-      world.drawShadow(renderer, cubeMesh, isInsideHouse);
+      // 1. Shadow map pass (follows sun by day, moon by night; roof excluded when hidden)
+      renderer.beginShadowPass(dayCycle.lightDir, state.player.x, state.player.z);
+      world.drawShadow(renderer, isInsideHouse);
       drawPlayerShadow(renderer, cubeMesh, state.player);
       renderer.endShadowPass();
 
@@ -173,7 +211,7 @@ function start(): void {
       cameraTarget[2] = state.player.z;
       camera.update(cameraTarget, renderer.aspect, solidScratch);
 
-      // 3. Sky + main lit pass
+      // 3. Sky (sun, moon, stars) + main lit pass (ground blend, house, instanced nature, clouds)
       renderer.beginMainPass(
         camera.viewProjection,
         camera.eye,
@@ -181,8 +219,17 @@ function start(): void {
         camera.up,
         camera.forward,
         camera.tanHalfFov,
+        dayCycle,
+        wind,
       );
-      world.draw(renderer, cubeMesh, renderer.textures, isInsideHouse);
+      world.draw(
+        renderer,
+        renderer.textures,
+        isInsideHouse,
+        state.player.x,
+        state.player.z,
+        dayCycle.cloudColor,
+      );
       drawPlayer(renderer, cubeMesh, renderer.textures, state.player);
     },
   );

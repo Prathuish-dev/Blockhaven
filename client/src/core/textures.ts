@@ -1,6 +1,7 @@
 export interface TextureSet {
   readonly white: WebGLTexture;
   readonly grass: WebGLTexture;
+  readonly soil: WebGLTexture;
   readonly wood: WebGLTexture;
   readonly brick: WebGLTexture;
   readonly face: WebGLTexture;
@@ -177,6 +178,39 @@ function buildBrickCanvas(): HTMLCanvasElement {
   return canvas;
 }
 
+function buildSoilCanvas(): HTMLCanvasElement {
+  const size = 256;
+  const rand = createSeededRandom(404);
+  const [canvas, ctx] = makeCanvas(size);
+
+  ctx.fillStyle = "#b89f82";
+  ctx.fillRect(0, 0, size, size);
+
+  // Soft earth clods
+  for (let i = 0; i < 650; i += 1) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 4 + rand() * 14;
+    const warm = Math.round(145 + rand() * 60);
+    const green = Math.round(warm * 0.8);
+    const blue = Math.round(warm * 0.62);
+    ctx.fillStyle = `rgba(${warm}, ${green}, ${blue}, 0.35)`;
+    ctx.fillRect(x, y, r, r);
+  }
+
+  // Tiny pebbles
+  for (let i = 0; i < 450; i += 1) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const s = 2 + rand() * 4;
+    const shade = Math.round(115 + rand() * 85);
+    ctx.fillStyle = `rgba(${shade}, ${Math.round(shade * 0.92)}, ${Math.round(shade * 0.82)}, 0.55)`;
+    ctx.fillRect(x, y, s, s);
+  }
+
+  return canvas;
+}
+
 function buildFaceCanvas(): HTMLCanvasElement {
   const size = 128;
   const [canvas, ctx] = makeCanvas(size);
@@ -215,6 +249,7 @@ export function createTextures(gl: WebGL2RenderingContext): TextureSet {
   return {
     white: uploadCanvasTexture(gl, buildWhiteCanvas(), false, null, 1),
     grass: uploadCanvasTexture(gl, buildGrassCanvas(), true, rawExt, maxAniso),
+    soil: uploadCanvasTexture(gl, buildSoilCanvas(), true, rawExt, maxAniso),
     wood: uploadCanvasTexture(gl, buildWoodCanvas(), true, rawExt, maxAniso),
     brick: uploadCanvasTexture(gl, buildBrickCanvas(), true, rawExt, maxAniso),
     face: uploadCanvasTexture(gl, buildFaceCanvas(), false, null, 1),

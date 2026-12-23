@@ -1,29 +1,35 @@
+import { SHADOW_HALF_EXTENT, SHADOW_MAP_SIZE } from "../game/environment.js";
 import { type Mat4, type Vec3, lookAtInto, multiplyInto, orthoInto } from "./math.js";
 import { type Mesh } from "./mesh.js";
 import { createProgram } from "./shader.js";
 
-// Centralized shadow quality constants (easy to lower on weak devices).
-export const SHADOW_MAP_SIZE = 2048;
-export const SHADOW_HALF_EXTENT = 16.0;
 const SHADOW_NEAR = 1.0;
-const SHADOW_FAR = 72.0;
-const SUN_DISTANCE = 32.0;
+const SHADOW_FAR = 78.0;
+const SUN_DISTANCE = 34.0;
 
 const SHADOW_VERTEX_SHADER = `#version 300 es
 layout(location = 0) in vec3 aPosition;
+layout(location = 3) in vec4 aInstCol0;
+layout(location = 4) in vec4 aInstCol1;
+layout(location = 5) in vec4 aInstCol2;
+layout(location = 6) in vec4 aInstCol3;
 
 uniform mat4 uLightSpaceMatrix;
 uniform mat4 uModel;
+uniform float uUseInstancing;
 
 void main() {
-  gl_Position = uLightSpaceMatrix * uModel * vec4(aPosition, 1.0);
+  mat4 model = uUseInstancing > 0.5
+    ? mat4(aInstCol0, aInstCol1, aInstCol2, aInstCol3)
+    : uModel;
+  gl_Position = uLightSpaceMatrix * model * vec4(aPosition, 1.0);
 }
 `;
 
 const SHADOW_FRAGMENT_SHADER = `#version 300 es
 precision mediump float;
 void main() {
-  // Depth is written automatically.
+  // Depth written automatically.
 }
 `;
 
@@ -35,25 +41,24 @@ export class ShadowMap {
   private readonly program: WebGLProgram;
   private readonly lightSpaceLoc: WebGLUniformLocation;
   private readonly modelLoc: WebGLUniformLocation;
-  private readonly sunDir: readonly [number, number, number];
+  private readonly useInstancingLoc: WebGLUniformLocation;
   private readonly lightView: Mat4 = new Float32Array(16);
   private readonly lightProj: Mat4 = new Float32Array(16);
   private readonly tempEye: [number, number, number] = [0, 0, 0];
   private readonly tempTarget: [number, number, number] = [0, 0, 0];
   private readonly worldUp: Vec3 = [0, 1, 0];
 
-  constructor(gl: WebGL2RenderingContext, sunDirection: Vec3) {
-    const len = Math.hypot(sunDirection[0], sunDirection[1], sunDirection[2]) || 1;
-    this.sunDir = [sunDirection[0] / len, sunDirection[1] / len, sunDirection[2] / len];
-
+  constructor(gl: WebGL2RenderingContext) {
     this.program = createProgram(gl, SHADOW_VERTEX_SHADER, SHADOW_FRAGMENT_SHADER);
     const lightSpaceLoc = gl.getUniformLocation(this.program, "uLightSpaceMatrix");
     const modelLoc = gl.getUniformLocation(this.program, "uModel");
-    if (lightSpaceLoc === null || modelLoc === null) {
+    const useInstancingLoc = gl.getUniformLocation(this.program, "uUseInstancing");
+    if (lightSpaceLoc === null || modelLoc === null || useInstancingLoc === null) {
       throw new Error("Failed to locate shadow shader uniforms.");
     }
     this.lightSpaceLoc = lightSpaceLoc;
     this.modelLoc = modelLoc;
+    this.useInstancingLoc = useInstancingLoc;
 
     const texture = gl.createTexture();
     const framebuffer = gl.createFramebuffer();
@@ -113,22 +118,19 @@ export class ShadowMap {
     );
   }
 
-  begin(gl: WebGL2RenderingContext, centerX: number, centerZ: number): void {
-    // Build initial light view centered on player.
+  begin(gl: WebGL2RenderingContext, lightDir: Vec3, centerX: number, centerZ: number): void {
     this.tempTarget[0] = centerX;
     this.tempTarget[1] = 0;
     this.tempTarget[2] = centerZ;
-    this.tempEye[0] = centerX + this.sunDir[0] * SUN_DISTANCE;
-    this.tempEye[1] = this.sunDir[1] * SUN_DISTANCE;
-    this.tempEye[2] = centerZ + this.sunDir[2] * SUN_DISTANCE;
+    this.tempEye[0] = centerX + lightDir[0] * SUN_DISTANCE;
+    this.tempEye[1] = Math.max(0.5, lightDir[1]) * SUN_DISTANCE;
+    this.tempEye[2] = centerZ + lightDir[2] * SUN_DISTANCE;
     lookAtInto(this.lightView, this.tempEye, this.tempTarget, this.worldUp);
 
-    // Snap orthographic window to shadow-map texel grid to prevent shimmering.
+    // Snap orthographic window to texel grid to prevent shimmering.
     const texelSize = (SHADOW_HALF_EXTENT * 2) / SHADOW_MAP_SIZE;
-    const tx = this.lightView[12];
-    const ty = this.lightView[13];
-    this.lightView[12] = Math.round(tx / texelSize) * texelSize;
-    this.lightView[13] = Math.round(ty / texelSize) * texelSize;
+    this.lightView[12] = Math.round(this.lightView[12] / texelSize) * texelSize;
+    this.lightView[13] = Math.round(this.lightView[13] / texelSize) * texelSize;
 
     multiplyInto(this.lightSpaceMatrix, this.lightProj, this.lightView);
 
@@ -142,9 +144,24 @@ export class ShadowMap {
   }
 
   draw(gl: WebGL2RenderingContext, mesh: Mesh, model: Mat4): void {
+    gl.uniform1f(this.useInstancingLoc, 0);
     gl.uniformMatrix4fv(this.modelLoc, false, model);
     gl.bindVertexArray(mesh.vao);
     gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_SHORT, 0);
+  }
+
+  drawInstanced(
+    gl: WebGL2RenderingContext,
+    vao: WebGLVertexArrayObject,
+    indexCount: number,
+    instanceCount: number,
+  ): void {
+    if (instanceCount === 0) {
+      return;
+    }
+    gl.uniform1f(this.useInstancingLoc, 1);
+    gl.bindVertexArray(vao);
+    gl.drawElementsInstanced(gl.TRIANGLES, indexCount, gl.UNSIGNED_SHORT, 0, instanceCount);
   }
 
   end(gl: WebGL2RenderingContext): void {
