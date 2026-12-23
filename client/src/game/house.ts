@@ -113,7 +113,7 @@ export function buildHouseLayout(): WorldLayout {
       true,
       "wall",
     ),
-    // Visual-only floor slab slightly above ground
+    // Solid walkable floor slab slightly above ground (crossed via step-up)
     createLayoutBox(
       "house-floor",
       HOUSE_CENTER_X,
@@ -123,7 +123,7 @@ export function buildHouseLayout(): WorldLayout {
       FLOOR_THICKNESS,
       innerDepth,
       FLOOR_COLOR,
-      false,
+      true,
       "floor",
     ),
     // Flat roof

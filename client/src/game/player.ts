@@ -10,23 +10,8 @@ import {
 import { type Mesh } from "../core/mesh.js";
 import { type Renderer } from "../core/renderer.js";
 import { type TextureSet } from "../core/textures.js";
-import { type AABB, moveAndSlideXZ } from "./collision.js";
+import { SWING_AMPLITUDE } from "./constants.js";
 import { type PlayerState } from "./state.js";
-
-export interface MovementInput {
-  readonly forward: number;
-  readonly right: number;
-  readonly cameraForwardXZ: readonly [number, number];
-  readonly cameraRightXZ: readonly [number, number];
-}
-
-const MOVE_SPEED = 5.0;
-const TURN_SPEED = 12.0;
-const SWING_FREQUENCY = 10.0;
-const SWING_AMPLITUDE = 0.65;
-const SWING_BLEND_SPEED = 10.0;
-const PLAYER_HALF_WIDTH = 0.3;
-const PLAYER_HEIGHT = 1.8;
 
 const SKIN_COLOR: Vec3 = [0.92, 0.76, 0.62];
 const SHIRT_COLOR: Vec3 = [0.22, 0.55, 0.85];
@@ -41,59 +26,6 @@ const tmpPivot: Mat4 = new Float32Array(16);
 const tmpRotated: Mat4 = new Float32Array(16);
 const tmpOffset: Mat4 = new Float32Array(16);
 const tmpPart: Mat4 = new Float32Array(16);
-
-function wrapAngle(angle: number): number {
-  return Math.atan2(Math.sin(angle), Math.cos(angle));
-}
-
-export function updatePlayer(
-  player: PlayerState,
-  input: MovementInput,
-  solids: readonly AABB[],
-  dt: number,
-): void {
-  const moveX =
-    input.cameraForwardXZ[0] * input.forward + input.cameraRightXZ[0] * input.right;
-  const moveZ =
-    input.cameraForwardXZ[1] * input.forward + input.cameraRightXZ[1] * input.right;
-  const moveLen = Math.hypot(moveX, moveZ);
-
-  if (moveLen > 0) {
-    const dirX = moveX / moveLen;
-    const dirZ = moveZ / moveLen;
-
-    player.vx = dirX * MOVE_SPEED;
-    player.vz = dirZ * MOVE_SPEED;
-
-    const resolved = moveAndSlideXZ(
-      player.x,
-      player.z,
-      player.vx * dt,
-      player.vz * dt,
-      PLAYER_HALF_WIDTH,
-      PLAYER_HEIGHT,
-      solids,
-    );
-    player.x = resolved.x;
-    player.z = resolved.z;
-
-    const targetYaw = Math.atan2(dirX, dirZ);
-    const angleDiff = wrapAngle(targetYaw - player.yaw);
-    const maxStep = TURN_SPEED * dt;
-    if (Math.abs(angleDiff) <= maxStep) {
-      player.yaw = targetYaw;
-    } else {
-      player.yaw = wrapAngle(player.yaw + Math.sign(angleDiff) * maxStep);
-    }
-
-    player.walkPhase += SWING_FREQUENCY * dt;
-    player.swingAmount = Math.min(1, player.swingAmount + SWING_BLEND_SPEED * dt);
-  } else {
-    player.vx = 0;
-    player.vz = 0;
-    player.swingAmount = Math.max(0, player.swingAmount - SWING_BLEND_SPEED * dt);
-  }
-}
 
 function computeRoot(player: PlayerState): void {
   translateInto(tmpTranslate, player.x, player.y, player.z);
@@ -169,6 +101,6 @@ export function drawPlayer(
   renderer.draw(cubeMesh, computeLimbModel(-0.38, 1.38, -swing, 0.2, 0.66, 0.2), SKIN_COLOR, textures.white, 0);
   renderer.draw(cubeMesh, computeLimbModel(0.38, 1.38, swing, 0.2, 0.66, 0.2), SKIN_COLOR, textures.white, 0);
 
-  // Head with face texture on front (+Z) face only (no extra geometry)
+  // Head with face texture on front (+Z) face only
   renderer.draw(cubeMesh, computeBoxModel(1.66, 0.48, 0.48, 0.48), SKIN_COLOR, textures.face, 0, true);
 }

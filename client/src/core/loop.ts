@@ -1,4 +1,5 @@
-const FIXED_DT_SECONDS = 1 / 60;
+import { FIXED_DT_SECONDS } from "../game/constants.js";
+
 const MAX_FRAME_DT_SECONDS = 0.25;
 const MAX_STEPS_PER_FRAME = 5;
 
@@ -9,7 +10,7 @@ export class GameLoop {
 
   constructor(
     private readonly update: (fixedDtSeconds: number) => void,
-    private readonly render: () => void,
+    private readonly render: (alpha: number) => void,
   ) {}
 
   start(): void {
@@ -39,7 +40,8 @@ export class GameLoop {
         this.accumulatorSeconds = 0;
       }
 
-      this.render();
+      const alpha = Math.max(0, Math.min(1, this.accumulatorSeconds / FIXED_DT_SECONDS));
+      this.render(alpha);
       this.rafId = window.requestAnimationFrame(tick);
     };
 

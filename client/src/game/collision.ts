@@ -1,3 +1,9 @@
+import {
+  GROUND_PLANE_Y,
+  MAX_COLLISION_SUBSTEP,
+  STEP_HEIGHT,
+} from "./constants.js";
+
 export interface AABB {
   readonly minX: number;
   readonly minY: number;
@@ -7,8 +13,20 @@ export interface AABB {
   readonly maxZ: number;
 }
 
-const MAX_SUBSTEP_DISTANCE = 0.08;
+export interface MoveResult {
+  x: number;
+  y: number;
+  z: number;
+  vy: number;
+  grounded: boolean;
+  hitCeiling: boolean;
+}
+
 const CONTACT_EPSILON = 1e-4;
+
+export function createMoveResult(): MoveResult {
+  return { x: 0, y: 0, z: 0, vy: 0, grounded: false, hitCeiling: false };
+}
 
 export function boxFromCenterSize(
   cx: number,
@@ -46,46 +64,83 @@ export function containsPointXZ(box: AABB, x: number, z: number): boolean {
   return x >= box.minX && x <= box.maxX && z >= box.minZ && z <= box.maxZ;
 }
 
-function playerFootprintBox(
+function overlapsPlayer(
   x: number,
+  y: number,
   z: number,
   halfWidth: number,
   height: number,
-): AABB {
-  return {
-    minX: x - halfWidth,
-    minY: 0,
-    minZ: z - halfWidth,
-    maxX: x + halfWidth,
-    maxY: height,
-    maxZ: z + halfWidth,
-  };
+  box: AABB,
+): boolean {
+  return (
+    x - halfWidth < box.maxX &&
+    x + halfWidth > box.minX &&
+    y < box.maxY &&
+    y + height > box.minY &&
+    z - halfWidth < box.maxZ &&
+    z + halfWidth > box.minZ
+  );
 }
 
-export function moveAndSlideXZ(
-  startX: number,
-  startZ: number,
-  deltaX: number,
-  deltaZ: number,
+function hasAnyOverlap(
+  x: number,
+  y: number,
+  z: number,
   halfWidth: number,
   height: number,
   solids: readonly AABB[],
-): { readonly x: number; readonly z: number } {
-  const maxDelta = Math.max(Math.abs(deltaX), Math.abs(deltaZ));
-  const steps = Math.max(1, Math.ceil(maxDelta / MAX_SUBSTEP_DISTANCE));
+): boolean {
+  for (let i = 0; i < solids.length; i += 1) {
+    if (overlapsPlayer(x, y, z, halfWidth, height, solids[i])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function resolveMovement3D(
+  out: MoveResult,
+  startX: number,
+  startY: number,
+  startZ: number,
+  deltaX: number,
+  deltaY: number,
+  deltaZ: number,
+  currentVy: number,
+  wasGrounded: boolean,
+  halfWidth: number,
+  height: number,
+  solids: readonly AABB[],
+): MoveResult {
+  const maxDelta = Math.max(Math.abs(deltaX), Math.abs(deltaY), Math.abs(deltaZ));
+  const steps = Math.max(1, Math.ceil(maxDelta / MAX_COLLISION_SUBSTEP));
   const stepX = deltaX / steps;
+  const stepY = deltaY / steps;
   const stepZ = deltaZ / steps;
 
   let x = startX;
+  let y = startY;
   let z = startZ;
+  let vy = currentVy;
+  let grounded = false;
+  let hitCeiling = false;
 
   for (let i = 0; i < steps; i += 1) {
-    // Resolve X axis
+    // 1. Resolve X axis (with automatic step-up when grounded)
     if (stepX !== 0) {
       let nextX = x + stepX;
-      const boxX = playerFootprintBox(nextX, z, halfWidth, height);
-      for (const solid of solids) {
-        if (overlapsAABB(boxX, solid)) {
+      let blocked = false;
+      let bestStepTop = -Infinity;
+
+      for (let s = 0; s < solids.length; s += 1) {
+        const solid = solids[s];
+        if (!overlapsPlayer(nextX, y, z, halfWidth, height, solid)) continue;
+
+        const rise = solid.maxY - y;
+        if (wasGrounded && rise > 0 && rise <= STEP_HEIGHT) {
+          if (solid.maxY > bestStepTop) bestStepTop = solid.maxY;
+        } else {
+          blocked = true;
           if (stepX > 0) {
             nextX = Math.min(nextX, solid.minX - halfWidth - CONTACT_EPSILON);
           } else {
@@ -93,15 +148,34 @@ export function moveAndSlideXZ(
           }
         }
       }
+
+      if (!blocked && bestStepTop > y) {
+        const stepYTarget = bestStepTop + CONTACT_EPSILON;
+        if (!hasAnyOverlap(nextX, stepYTarget, z, halfWidth, height, solids)) {
+          y = stepYTarget;
+          grounded = true;
+        } else {
+          nextX = x;
+        }
+      }
       x = nextX;
     }
 
-    // Resolve Z axis
+    // 2. Resolve Z axis (with automatic step-up when grounded)
     if (stepZ !== 0) {
       let nextZ = z + stepZ;
-      const boxZ = playerFootprintBox(x, nextZ, halfWidth, height);
-      for (const solid of solids) {
-        if (overlapsAABB(boxZ, solid)) {
+      let blocked = false;
+      let bestStepTop = -Infinity;
+
+      for (let s = 0; s < solids.length; s += 1) {
+        const solid = solids[s];
+        if (!overlapsPlayer(x, y, nextZ, halfWidth, height, solid)) continue;
+
+        const rise = solid.maxY - y;
+        if (wasGrounded && rise > 0 && rise <= STEP_HEIGHT) {
+          if (solid.maxY > bestStepTop) bestStepTop = solid.maxY;
+        } else {
+          blocked = true;
           if (stepZ > 0) {
             nextZ = Math.min(nextZ, solid.minZ - halfWidth - CONTACT_EPSILON);
           } else {
@@ -109,11 +183,100 @@ export function moveAndSlideXZ(
           }
         }
       }
+
+      if (!blocked && bestStepTop > y) {
+        const stepYTarget = bestStepTop + CONTACT_EPSILON;
+        if (!hasAnyOverlap(x, stepYTarget, nextZ, halfWidth, height, solids)) {
+          y = stepYTarget;
+          grounded = true;
+        } else {
+          nextZ = z;
+        }
+      }
       z = nextZ;
+    }
+
+    // 3. Resolve Y axis (ceiling stop + ground landing)
+    if (stepY !== 0) {
+      let nextY = y + stepY;
+      for (let s = 0; s < solids.length; s += 1) {
+        const solid = solids[s];
+        if (!overlapsPlayer(x, nextY, z, halfWidth, height, solid)) continue;
+
+        if (stepY > 0) {
+          nextY = Math.min(nextY, solid.minY - height - CONTACT_EPSILON);
+          vy = 0;
+          hitCeiling = true;
+        } else {
+          nextY = Math.max(nextY, solid.maxY);
+          vy = 0;
+          grounded = true;
+        }
+      }
+
+      // Flat world ground plane at y = 0
+      if (nextY <= GROUND_PLANE_Y) {
+        nextY = GROUND_PLANE_Y;
+        vy = 0;
+        grounded = true;
+      }
+      y = nextY;
     }
   }
 
-  return { x, z };
+  // Final ground check (standing flush on ground plane or top of a solid box)
+  if (!grounded) {
+    if (y <= GROUND_PLANE_Y + CONTACT_EPSILON && vy <= 0) {
+      y = GROUND_PLANE_Y;
+      vy = 0;
+      grounded = true;
+    } else if (vy <= 0) {
+      for (let s = 0; s < solids.length; s += 1) {
+        if (overlapsPlayer(x, y - 0.01, z, halfWidth, height, solids[s])) {
+          grounded = true;
+          break;
+        }
+      }
+    }
+  }
+
+  // Ground snap when walking down small ledges (up to STEP_HEIGHT)
+  if (!grounded && wasGrounded && vy <= 0) {
+    let bestSnapY: number | null = null;
+    const distToPlane = y - GROUND_PLANE_Y;
+    if (distToPlane > 0 && distToPlane <= STEP_HEIGHT) {
+      bestSnapY = GROUND_PLANE_Y;
+    }
+    for (let s = 0; s < solids.length; s += 1) {
+      const solid = solids[s];
+      const drop = y - solid.maxY;
+      if (drop >= 0 && drop <= STEP_HEIGHT) {
+        if (
+          x - halfWidth < solid.maxX &&
+          x + halfWidth > solid.minX &&
+          z - halfWidth < solid.maxZ &&
+          z + halfWidth > solid.minZ
+        ) {
+          if (bestSnapY === null || solid.maxY > bestSnapY) {
+            bestSnapY = solid.maxY;
+          }
+        }
+      }
+    }
+    if (bestSnapY !== null) {
+      y = bestSnapY;
+      vy = 0;
+      grounded = true;
+    }
+  }
+
+  out.x = x;
+  out.y = y;
+  out.z = z;
+  out.vy = vy;
+  out.grounded = grounded;
+  out.hitCeiling = hitCeiling;
+  return out;
 }
 
 export function rayIntersectAABB(
@@ -172,8 +335,8 @@ export function castRay(
   boxes: readonly AABB[],
 ): number | null {
   let closest: number | null = null;
-  for (const box of boxes) {
-    const hit = rayIntersectAABB(ox, oy, oz, dx, dy, dz, maxDistance, box);
+  for (let i = 0; i < boxes.length; i += 1) {
+    const hit = rayIntersectAABB(ox, oy, oz, dx, dy, dz, maxDistance, boxes[i]);
     if (hit !== null && (closest === null || hit < closest)) {
       closest = hit;
     }

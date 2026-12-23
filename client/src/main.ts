@@ -6,6 +6,7 @@ import { Renderer } from "./core/renderer.js";
 import { ChunkManager } from "./game/chunks.js";
 import { createClouds, updateClouds } from "./game/clouds.js";
 import { type AABB, containsPointXZ } from "./game/collision.js";
+import { FIXED_DT_SECONDS } from "./game/constants.js";
 import {
   getDoorCollisionBox,
   getDoorPrompt,
@@ -14,8 +15,16 @@ import {
   updateDoor,
 } from "./game/door.js";
 import { buildHouseLayout } from "./game/house.js";
-import { drawPlayer, drawPlayerShadow, updatePlayer } from "./game/player.js";
-import { createInitialState } from "./game/state.js";
+import { type Intent, buildIntentFromInput, createIntent } from "./game/intent.js";
+import { step } from "./game/movement.js";
+import { drawPlayer, drawPlayerShadow } from "./game/player.js";
+import { createSeededRandom } from "./game/random.js";
+import {
+  type PlayerState,
+  copyPlayerState,
+  createInitialState,
+  createPlayerState,
+} from "./game/state.js";
 import {
   createDayCycleState,
   createWorldTime,
@@ -25,6 +34,12 @@ import {
 import { createWindState, updateWind } from "./game/wind.js";
 import { World } from "./game/world.js";
 
+declare global {
+  interface Window {
+    runDeterminismCheck?: () => boolean;
+  }
+}
+
 function showError(message: string): void {
   const canvas = document.getElementById("viewport");
   if (canvas instanceof HTMLCanvasElement) {
@@ -32,9 +47,10 @@ function showError(message: string): void {
   }
 
   const promptEl = document.getElementById("prompt");
-  if (promptEl !== null) {
-    promptEl.hidden = true;
-  }
+  if (promptEl !== null) promptEl.hidden = true;
+
+  const debugEl = document.getElementById("debug");
+  if (debugEl !== null) debugEl.hidden = true;
 
   const errorEl = document.getElementById("error");
   if (errorEl !== null) {
@@ -46,15 +62,18 @@ function showError(message: string): void {
 }
 
 function setPrompt(promptEl: HTMLElement | null, text: string | null): void {
-  if (promptEl === null) {
-    return;
-  }
+  if (promptEl === null) return;
   if (text === null) {
     promptEl.hidden = true;
   } else {
     promptEl.textContent = text;
     promptEl.hidden = false;
   }
+}
+
+function lerpAngle(a: number, b: number, t: number): number {
+  const diff = Math.atan2(Math.sin(b - a), Math.cos(b - a));
+  return a + diff * t;
 }
 
 function fillSolids(
@@ -70,6 +89,62 @@ function fillSolids(
   for (let i = 0; i < doors.length; i += 1) {
     out.push(getDoorBox(i));
   }
+}
+
+function statesMatchExactly(a: PlayerState, b: PlayerState): boolean {
+  return (
+    a.x === b.x &&
+    a.y === b.y &&
+    a.z === b.z &&
+    a.vx === b.vx &&
+    a.vy === b.vy &&
+    a.vz === b.vz &&
+    a.yaw === b.yaw &&
+    a.grounded === b.grounded &&
+    a.coyoteTimer === b.coyoteTimer &&
+    a.jumpBufferTimer === b.jumpBufferTimer &&
+    a.walkPhase === b.walkPhase &&
+    a.swingAmount === b.swingAmount &&
+    a.movementState === b.movementState
+  );
+}
+
+function runDeterminismReplay(solids: readonly AABB[]): boolean {
+  const stepCount = 300;
+  const rand = createSeededRandom(424242);
+  const inputs: Intent[] = [];
+  for (let i = 0; i < stepCount; i += 1) {
+    const angle = rand() * Math.PI * 2;
+    const moving = rand() > 0.15;
+    inputs.push({
+      moveX: moving ? Math.cos(angle) : 0,
+      moveZ: moving ? Math.sin(angle) : 0,
+      jumpPressed: rand() < 0.06,
+      jumpHeld: rand() < 0.35,
+      sprintHeld: rand() < 0.4,
+    });
+  }
+
+  const runOnce = (): PlayerState => {
+    let curr = createPlayerState();
+    let next = createPlayerState();
+    for (let i = 0; i < stepCount; i += 1) {
+      step(curr, inputs[i], solids, FIXED_DT_SECONDS, next);
+      const swap = curr;
+      curr = next;
+      next = swap;
+    }
+    return curr;
+  };
+
+  const first = runOnce();
+  const second = runOnce();
+  const matched = statesMatchExactly(first, second);
+  console.info(
+    `Determinism replay (${stepCount} steps): ${matched ? "MATCH" : "MISMATCH"}`,
+    { x: first.x, y: first.y, z: first.z, vy: first.vy, state: first.movementState },
+  );
+  return matched;
 }
 
 function start(): void {
@@ -89,10 +164,18 @@ function start(): void {
   }
 
   const promptEl = document.getElementById("prompt");
+  const debugEl = document.getElementById("debug");
+  let debugVisible = false;
+
   const cubeMesh = createCubeMesh(renderer.gl);
   const input = new Input();
   const camera = new OrbitCamera(canvas);
   const state = createInitialState();
+  const prevPlayer = createPlayerState();
+  const nextPlayer = createPlayerState();
+  const renderPlayer = createPlayerState();
+  const intent = createIntent();
+
   const layout = buildHouseLayout();
   const chunks = new ChunkManager();
   const world = new World(renderer.gl, layout, cubeMesh);
@@ -114,9 +197,12 @@ function start(): void {
     .filter((box) => box.solid && box.role !== "roof")
     .map((box) => box.bounds);
 
-  // Preallocated scratch buffers to avoid per-frame allocations.
+  // Expose dev-only determinism replay helper on window
+  window.runDeterminismCheck = (): boolean => runDeterminismReplay(staticSolids);
+
   const solidScratch: AABB[] = [];
   const cameraTarget: [number, number, number] = [0, 0, 0];
+  let smoothCameraY = state.player.y + 1.55;
 
   const resize = (): void => {
     const dpr = window.devicePixelRatio || 1;
@@ -124,11 +210,17 @@ function start(): void {
   };
 
   window.addEventListener("resize", resize);
+  window.addEventListener("keydown", (event: KeyboardEvent): void => {
+    if (event.code === "F3") {
+      event.preventDefault();
+      debugVisible = !debugVisible;
+      if (debugEl !== null) debugEl.hidden = !debugVisible;
+    }
+  });
   resize();
 
   const loop = new GameLoop(
     (fixedDtSeconds: number): void => {
-      // Debug key T toggles fast-forward day-night cycle
       if (input.consumePress("KeyT")) {
         worldTime.fastForward = !worldTime.fastForward;
       }
@@ -152,7 +244,6 @@ function start(): void {
           }
         }
       }
-
       setPrompt(promptEl, promptText);
 
       // Spatial collision lookup: house solids + door + nearby chunk trunks/rocks
@@ -166,46 +257,59 @@ function start(): void {
 
       const forward = (input.isHeld("KeyW") ? 1 : 0) - (input.isHeld("KeyS") ? 1 : 0);
       const right = (input.isHeld("KeyD") ? 1 : 0) - (input.isHeld("KeyA") ? 1 : 0);
+      const jumpPressed = input.consumePress("Space");
+      const jumpHeld = input.isHeld("Space");
+      const sprintHeld = input.isHeld("ShiftLeft") || input.isHeld("ShiftRight");
 
-      updatePlayer(
-        state.player,
-        {
-          forward,
-          right,
-          cameraForwardXZ: camera.getForwardXZ(),
-          cameraRightXZ: camera.getRightXZ(),
-        },
-        solidScratch,
-        fixedDtSeconds,
+      buildIntentFromInput(
+        intent,
+        forward,
+        right,
+        camera.getYaw(),
+        jumpPressed,
+        jumpHeld,
+        sprintHeld,
       );
+
+      copyPlayerState(prevPlayer, state.player);
+      step(state.player, intent, solidScratch, fixedDtSeconds, nextPlayer);
+      copyPlayerState(state.player, nextPlayer);
 
       chunks.update(state.player.x, state.player.z);
     },
-    (): void => {
+    (alpha: number): void => {
+      // Interpolate drawn player state between previous and current fixed ticks
+      renderPlayer.x = prevPlayer.x + (state.player.x - prevPlayer.x) * alpha;
+      renderPlayer.y = prevPlayer.y + (state.player.y - prevPlayer.y) * alpha;
+      renderPlayer.z = prevPlayer.z + (state.player.z - prevPlayer.z) * alpha;
+      renderPlayer.yaw = lerpAngle(prevPlayer.yaw, state.player.yaw, alpha);
+      renderPlayer.walkPhase = prevPlayer.walkPhase + (state.player.walkPhase - prevPlayer.walkPhase) * alpha;
+      renderPlayer.swingAmount = prevPlayer.swingAmount + (state.player.swingAmount - prevPlayer.swingAmount) * alpha;
+
       const movedSinceLodSq =
-        (state.player.x - lastLodUpdateX) * (state.player.x - lastLodUpdateX) +
-        (state.player.z - lastLodUpdateZ) * (state.player.z - lastLodUpdateZ);
+        (renderPlayer.x - lastLodUpdateX) * (renderPlayer.x - lastLodUpdateX) +
+        (renderPlayer.z - lastLodUpdateZ) * (renderPlayer.z - lastLodUpdateZ);
       if (chunks.consumeDirty() || movedSinceLodSq > 4.0) {
-        lastLodUpdateX = state.player.x;
-        lastLodUpdateZ = state.player.z;
-        world.rebuildChunkBatches(chunks, state.player.x, state.player.z);
+        lastLodUpdateX = renderPlayer.x;
+        lastLodUpdateZ = renderPlayer.z;
+        world.rebuildChunkBatches(chunks, renderPlayer.x, renderPlayer.z);
       }
-      world.updateGrassBatch(chunks, state.player.x, state.player.z);
+      world.updateGrassBatch(chunks, renderPlayer.x, renderPlayer.z);
       world.updateCloudBatch(clouds);
 
       const isInsideHouse = containsPointXZ(
         layout.interiorBounds,
-        state.player.x,
-        state.player.z,
+        renderPlayer.x,
+        renderPlayer.z,
       );
 
-      // 1. Shadow map pass (follows sun by day, moon by night; roof excluded when hidden)
-      renderer.beginShadowPass(dayCycle.lightDir, state.player.x, state.player.z);
+      // 1. Shadow map pass
+      renderer.beginShadowPass(dayCycle.lightDir, renderPlayer.x, renderPlayer.z);
       world.drawShadow(renderer, renderer.textures, isInsideHouse);
-      drawPlayerShadow(renderer, cubeMesh, state.player);
+      drawPlayerShadow(renderer, cubeMesh, renderPlayer);
       renderer.endShadowPass();
 
-      // 2. Camera update with wall raycast
+      // 2. Camera follows interpolated XZ tightly and smooths Y to prevent ledge jump
       fillSolids(
         solidScratch,
         isInsideHouse ? staticSolidsWithoutRoof : staticSolids,
@@ -213,12 +317,14 @@ function start(): void {
         (index: number) => getDoorCollisionBox(layout.doors[index]),
       );
 
-      cameraTarget[0] = state.player.x;
-      cameraTarget[1] = state.player.y + 1.55;
-      cameraTarget[2] = state.player.z;
+      const desiredCameraY = renderPlayer.y + 1.55;
+      smoothCameraY += (desiredCameraY - smoothCameraY) * 0.2;
+      cameraTarget[0] = renderPlayer.x;
+      cameraTarget[1] = smoothCameraY;
+      cameraTarget[2] = renderPlayer.z;
       camera.update(cameraTarget, renderer.aspect, solidScratch);
 
-      // 3. Sky (sun, moon, stars) + main lit pass (ground blend, house, instanced nature, clouds)
+      // 3. Sky + main lit pass
       renderer.beginMainPass(
         camera.viewProjection,
         camera.eye,
@@ -233,11 +339,21 @@ function start(): void {
         renderer,
         renderer.textures,
         isInsideHouse,
-        state.player.x,
-        state.player.z,
+        renderPlayer.x,
+        renderPlayer.z,
         dayCycle.cloudColor,
       );
-      drawPlayer(renderer, cubeMesh, renderer.textures, state.player);
+      drawPlayer(renderer, cubeMesh, renderer.textures, renderPlayer);
+
+      if (debugVisible && debugEl !== null) {
+        const speed = Math.hypot(state.player.vx, state.player.vz);
+        debugEl.textContent =
+          `speed:    ${speed.toFixed(2)} u/s\n` +
+          `velY:     ${state.player.vy.toFixed(2)} u/s\n` +
+          `grounded: ${state.player.grounded}\n` +
+          `state:    ${state.player.movementState}\n` +
+          `pos:      ${state.player.x.toFixed(2)}, ${state.player.y.toFixed(2)}, ${state.player.z.toFixed(2)}`;
+      }
     },
   );
 

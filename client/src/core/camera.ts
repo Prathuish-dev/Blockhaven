@@ -95,6 +95,10 @@ export class OrbitCamera {
     this.canvas.addEventListener("wheel", this.onWheel, { passive: false });
   }
 
+  getYaw(): number {
+    return this.yaw;
+  }
+
   getForwardXZ(): readonly [number, number] {
     return [-Math.sin(this.yaw), -Math.cos(this.yaw)];
   }

@@ -62,10 +62,32 @@
     #prompt[hidden] {
       display: none;
     }
+
+    #debug {
+      position: fixed;
+      top: 0.75rem;
+      left: 0.75rem;
+      margin: 0;
+      padding: 0.55rem 0.75rem;
+      border-radius: 6px;
+      background: rgba(16, 22, 32, 0.78);
+      color: #e6edf5;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.8rem;
+      line-height: 1.45;
+      white-space: pre;
+      pointer-events: none;
+      user-select: none;
+    }
+
+    #debug[hidden] {
+      display: none;
+    }
   </style>
 </head>
 <body>
   <canvas id="viewport"></canvas>
+  <pre id="debug" hidden></pre>
   <p id="prompt" hidden></p>
   <p id="error" hidden></p>
   <script type="module" src="./js/main.js"></script>
