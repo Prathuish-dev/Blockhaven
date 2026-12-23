@@ -4,12 +4,48 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Blockhaven</title>
+  <style>
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #141a24;
+      color: #e6edf5;
+      font-family: system-ui, sans-serif;
+    }
+
+    #viewport {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    #viewport[hidden] {
+      display: none;
+    }
+
+    #error {
+      position: fixed;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      margin: 0;
+      padding: 1.5rem;
+      text-align: center;
+      font-size: 1rem;
+    }
+
+    #error[hidden] {
+      display: none;
+    }
+  </style>
 </head>
 <body>
-  <main>
-    <h1>Blockhaven</h1>
-    <p id="status">Loading...</p>
-  </main>
+  <canvas id="viewport"></canvas>
+  <p id="error" hidden></p>
   <script type="module" src="./js/main.js"></script>
 </body>
 </html>
