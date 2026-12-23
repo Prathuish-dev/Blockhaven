@@ -65,3 +65,16 @@ export const FOG_END = VIEW_DISTANCE_CHUNKS * CHUNK_SIZE - 2.0;
 // Shadow quality constants (centralized for easy tuning on weak devices)
 export const SHADOW_MAP_SIZE = 2048;
 export const SHADOW_HALF_EXTENT = 18.0;
+
+// Organic mesh counts, LOD distances, and triangle budgets
+export const TREE_VARIANTS_PER_SPECIES = 4;
+export const BUSH_VARIANTS = 3;
+export const ROCK_VARIANTS = 5;
+export const TREE_LOD_DISTANCE = 22.0;
+export const TREE_LOD_HYSTERESIS = 2.5;
+export const ROCK_COLLISION_SHRINK = 0.7;
+
+export const BUDGET_TREE_NEAR_TRIS = 4000;
+export const BUDGET_TREE_FAR_TRIS = 500;
+export const BUDGET_ROCK_TRIS = 1500;
+export const BUDGET_GRASS_BLADE_TRIS = 10;

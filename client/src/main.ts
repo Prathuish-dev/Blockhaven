@@ -102,8 +102,10 @@ function start(): void {
   const clouds = createClouds();
 
   chunks.seedAround(state.player.x, state.player.z);
-  world.rebuildChunkBatches(chunks);
+  world.rebuildChunkBatches(chunks, state.player.x, state.player.z);
   chunks.consumeDirty();
+  let lastLodUpdateX = state.player.x;
+  let lastLodUpdateZ = state.player.z;
 
   const staticSolids: readonly AABB[] = layout.boxes
     .filter((box) => box.solid)
@@ -180,8 +182,13 @@ function start(): void {
       chunks.update(state.player.x, state.player.z);
     },
     (): void => {
-      if (chunks.consumeDirty()) {
-        world.rebuildChunkBatches(chunks);
+      const movedSinceLodSq =
+        (state.player.x - lastLodUpdateX) * (state.player.x - lastLodUpdateX) +
+        (state.player.z - lastLodUpdateZ) * (state.player.z - lastLodUpdateZ);
+      if (chunks.consumeDirty() || movedSinceLodSq > 4.0) {
+        lastLodUpdateX = state.player.x;
+        lastLodUpdateZ = state.player.z;
+        world.rebuildChunkBatches(chunks, state.player.x, state.player.z);
       }
       world.updateGrassBatch(chunks, state.player.x, state.player.z);
       world.updateCloudBatch(clouds);
@@ -194,7 +201,7 @@ function start(): void {
 
       // 1. Shadow map pass (follows sun by day, moon by night; roof excluded when hidden)
       renderer.beginShadowPass(dayCycle.lightDir, state.player.x, state.player.z);
-      world.drawShadow(renderer, isInsideHouse);
+      world.drawShadow(renderer, renderer.textures, isInsideHouse);
       drawPlayerShadow(renderer, cubeMesh, state.player);
       renderer.endShadowPass();
 
