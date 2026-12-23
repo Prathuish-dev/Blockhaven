@@ -173,6 +173,17 @@ export function rotateY(angleRadians: number): Mat4 {
   return rotateYInto(new Float32Array(16), angleRadians);
 }
 
+export function rotateZInto(out: Mat4, angleRadians: number): Mat4 {
+  setIdentity(out);
+  const c = Math.cos(angleRadians);
+  const s = Math.sin(angleRadians);
+  out[0] = c;
+  out[1] = s;
+  out[4] = -s;
+  out[5] = c;
+  return out;
+}
+
 export function translateInto(out: Mat4, tx: number, ty: number, tz: number): Mat4 {
   setIdentity(out);
   out[12] = tx;

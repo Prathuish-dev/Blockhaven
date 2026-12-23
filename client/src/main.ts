@@ -1,8 +1,11 @@
 import { OrbitCamera } from "./core/camera.js";
+import { CharacterTextures } from "./core/charactertex.js";
 import { Input } from "./core/input.js";
 import { GameLoop } from "./core/loop.js";
 import { createCubeMesh } from "./core/mesh.js";
 import { Renderer } from "./core/renderer.js";
+import { createPose, evaluateAnimation, isEyeBlinking } from "./game/animation.js";
+import { AppearanceUI, loadAppearance } from "./game/appearance-ui.js";
 import { ChunkManager } from "./game/chunks.js";
 import { createClouds, updateClouds } from "./game/clouds.js";
 import { type AABB, containsPointXZ } from "./game/collision.js";
@@ -42,13 +45,9 @@ declare global {
 
 function showError(message: string): void {
   const canvas = document.getElementById("viewport");
-  if (canvas instanceof HTMLCanvasElement) {
-    canvas.hidden = true;
-  }
-
+  if (canvas instanceof HTMLCanvasElement) canvas.hidden = true;
   const promptEl = document.getElementById("prompt");
   if (promptEl !== null) promptEl.hidden = true;
-
   const debugEl = document.getElementById("debug");
   if (debugEl !== null) debugEl.hidden = true;
 
@@ -71,9 +70,12 @@ function setPrompt(promptEl: HTMLElement | null, text: string | null): void {
   }
 }
 
+function wrapAngle(angle: number): number {
+  return Math.atan2(Math.sin(angle), Math.cos(angle));
+}
+
 function lerpAngle(a: number, b: number, t: number): number {
-  const diff = Math.atan2(Math.sin(b - a), Math.cos(b - a));
-  return a + diff * t;
+  return a + wrapAngle(b - a) * t;
 }
 
 function fillSolids(
@@ -83,28 +85,17 @@ function fillSolids(
   getDoorBox: (index: number) => AABB,
 ): void {
   out.length = 0;
-  for (let i = 0; i < staticBoxes.length; i += 1) {
-    out.push(staticBoxes[i]);
-  }
-  for (let i = 0; i < doors.length; i += 1) {
-    out.push(getDoorBox(i));
-  }
+  for (let i = 0; i < staticBoxes.length; i += 1) out.push(staticBoxes[i]);
+  for (let i = 0; i < doors.length; i += 1) out.push(getDoorBox(i));
 }
 
 function statesMatchExactly(a: PlayerState, b: PlayerState): boolean {
   return (
-    a.x === b.x &&
-    a.y === b.y &&
-    a.z === b.z &&
-    a.vx === b.vx &&
-    a.vy === b.vy &&
-    a.vz === b.vz &&
-    a.yaw === b.yaw &&
-    a.grounded === b.grounded &&
-    a.coyoteTimer === b.coyoteTimer &&
-    a.jumpBufferTimer === b.jumpBufferTimer &&
-    a.walkPhase === b.walkPhase &&
-    a.swingAmount === b.swingAmount &&
+    a.x === b.x && a.y === b.y && a.z === b.z &&
+    a.vx === b.vx && a.vy === b.vy && a.vz === b.vz &&
+    a.yaw === b.yaw && a.grounded === b.grounded &&
+    a.coyoteTimer === b.coyoteTimer && a.jumpBufferTimer === b.jumpBufferTimer &&
+    a.walkPhase === b.walkPhase && a.swingAmount === b.swingAmount &&
     a.movementState === b.movementState
   );
 }
@@ -124,7 +115,6 @@ function runDeterminismReplay(solids: readonly AABB[]): boolean {
       sprintHeld: rand() < 0.4,
     });
   }
-
   const runOnce = (): PlayerState => {
     let curr = createPlayerState();
     let next = createPlayerState();
@@ -136,7 +126,6 @@ function runDeterminismReplay(solids: readonly AABB[]): boolean {
     }
     return curr;
   };
-
   const first = runOnce();
   const second = runOnce();
   const matched = statesMatchExactly(first, second);
@@ -175,6 +164,27 @@ function start(): void {
   const nextPlayer = createPlayerState();
   const renderPlayer = createPlayerState();
   const intent = createIntent();
+  const pose = createPose();
+
+  const appearance = loadAppearance();
+  const charTextures = new CharacterTextures(renderer.gl, appearance);
+  let lastFace = appearance.face;
+  const appearanceUI = new AppearanceUI(document.body, appearance, (next) => {
+    if (next.face !== lastFace) {
+      lastFace = next.face;
+      charTextures.updateFace(next.face);
+    }
+  });
+
+  // Animation tracking (purely derived from movement state)
+  let animClock = 0;
+  let distanceTravelled = 0;
+  let timeSinceLanding = 10;
+  let landingSpeed = 0;
+  let wasGrounded = true;
+  let prevYaw = state.player.yaw;
+  let prevVy = 0;
+  let turnRate = 0;
 
   const layout = buildHouseLayout();
   const chunks = new ChunkManager();
@@ -197,7 +207,6 @@ function start(): void {
     .filter((box) => box.solid && box.role !== "roof")
     .map((box) => box.bounds);
 
-  // Expose dev-only determinism replay helper on window
   window.runDeterminismCheck = (): boolean => runDeterminismReplay(staticSolids);
 
   const solidScratch: AABB[] = [];
@@ -215,6 +224,8 @@ function start(): void {
       event.preventDefault();
       debugVisible = !debugVisible;
       if (debugEl !== null) debugEl.hidden = !debugVisible;
+    } else if (event.code === "KeyC" && !event.repeat) {
+      appearanceUI.toggle();
     }
   });
   resize();
@@ -236,17 +247,12 @@ function start(): void {
       for (const door of layout.doors) {
         updateDoor(door, fixedDtSeconds);
         if (isPlayerInDoorRange(door, state.player.x, state.player.z)) {
-          if (interactPressed) {
-            tryToggleDoor(door);
-          }
-          if (promptText === null) {
-            promptText = getDoorPrompt(door);
-          }
+          if (interactPressed) tryToggleDoor(door);
+          if (promptText === null) promptText = getDoorPrompt(door);
         }
       }
       setPrompt(promptEl, promptText);
 
-      // Spatial collision lookup: house solids + door + nearby chunk trunks/rocks
       fillSolids(
         solidScratch,
         staticSolids,
@@ -275,16 +281,49 @@ function start(): void {
       step(state.player, intent, solidScratch, fixedDtSeconds, nextPlayer);
       copyPlayerState(state.player, nextPlayer);
 
+      // Update animation metrics strictly from movement data
+      animClock += fixedDtSeconds;
+      const stepDx = state.player.x - prevPlayer.x;
+      const stepDz = state.player.z - prevPlayer.z;
+      if (state.player.grounded) {
+        distanceTravelled += Math.hypot(stepDx, stepDz);
+      }
+
+      if (!wasGrounded && state.player.grounded) {
+        timeSinceLanding = 0;
+        landingSpeed = Math.abs(prevVy);
+      } else {
+        timeSinceLanding += fixedDtSeconds;
+      }
+      wasGrounded = state.player.grounded;
+      prevVy = state.player.vy;
+      turnRate = wrapAngle(state.player.yaw - prevYaw) / fixedDtSeconds;
+      prevYaw = state.player.yaw;
+
+      const camLookYaw = wrapAngle(camera.getYaw() + Math.PI - state.player.yaw);
+      const horizSpeed = Math.hypot(state.player.vx, state.player.vz);
+      evaluateAnimation(pose, {
+        horizSpeed,
+        vy: state.player.vy,
+        grounded: state.player.grounded,
+        sprinting: state.player.movementState === "sprinting",
+        turnRate,
+        timeSinceLanding,
+        landingSpeed,
+        distanceTravelled,
+        animClock,
+        targetHeadYaw: camLookYaw,
+        targetHeadPitch: 0,
+        dt: fixedDtSeconds,
+      });
+
       chunks.update(state.player.x, state.player.z);
     },
     (alpha: number): void => {
-      // Interpolate drawn player state between previous and current fixed ticks
       renderPlayer.x = prevPlayer.x + (state.player.x - prevPlayer.x) * alpha;
       renderPlayer.y = prevPlayer.y + (state.player.y - prevPlayer.y) * alpha;
       renderPlayer.z = prevPlayer.z + (state.player.z - prevPlayer.z) * alpha;
       renderPlayer.yaw = lerpAngle(prevPlayer.yaw, state.player.yaw, alpha);
-      renderPlayer.walkPhase = prevPlayer.walkPhase + (state.player.walkPhase - prevPlayer.walkPhase) * alpha;
-      renderPlayer.swingAmount = prevPlayer.swingAmount + (state.player.swingAmount - prevPlayer.swingAmount) * alpha;
 
       const movedSinceLodSq =
         (renderPlayer.x - lastLodUpdateX) * (renderPlayer.x - lastLodUpdateX) +
@@ -302,14 +341,13 @@ function start(): void {
         renderPlayer.x,
         renderPlayer.z,
       );
+      const blinking = isEyeBlinking(animClock, 31415);
 
-      // 1. Shadow map pass
       renderer.beginShadowPass(dayCycle.lightDir, renderPlayer.x, renderPlayer.z);
       world.drawShadow(renderer, renderer.textures, isInsideHouse);
-      drawPlayerShadow(renderer, cubeMesh, renderPlayer);
+      drawPlayerShadow(renderer, cubeMesh, renderPlayer, pose, appearance);
       renderer.endShadowPass();
 
-      // 2. Camera follows interpolated XZ tightly and smooths Y to prevent ledge jump
       fillSolids(
         solidScratch,
         isInsideHouse ? staticSolidsWithoutRoof : staticSolids,
@@ -324,7 +362,6 @@ function start(): void {
       cameraTarget[2] = renderPlayer.z;
       camera.update(cameraTarget, renderer.aspect, solidScratch);
 
-      // 3. Sky + main lit pass
       renderer.beginMainPass(
         camera.viewProjection,
         camera.eye,
@@ -343,7 +380,7 @@ function start(): void {
         renderPlayer.z,
         dayCycle.cloudColor,
       );
-      drawPlayer(renderer, cubeMesh, renderer.textures, renderPlayer);
+      drawPlayer(renderer, cubeMesh, charTextures, renderPlayer, pose, appearance, blinking);
 
       if (debugVisible && debugEl !== null) {
         const speed = Math.hypot(state.player.vx, state.player.vz);
