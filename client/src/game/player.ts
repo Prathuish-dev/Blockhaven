@@ -1,6 +1,7 @@
 import { type Mat4, type Vec3, multiply, rotateX, rotateY, scale, translate } from "../core/math.js";
 import { type Mesh } from "../core/mesh.js";
 import { type Renderer } from "../core/renderer.js";
+import { type AABB, moveAndSlideXZ } from "./collision.js";
 import { type PlayerState } from "./state.js";
 
 export interface MovementInput {
@@ -15,6 +16,8 @@ const TURN_SPEED = 12.0;
 const SWING_FREQUENCY = 10.0;
 const SWING_AMPLITUDE = 0.65;
 const SWING_BLEND_SPEED = 10.0;
+const PLAYER_HALF_WIDTH = 0.3;
+const PLAYER_HEIGHT = 1.8;
 
 const SKIN_COLOR: Vec3 = [0.92, 0.76, 0.62];
 const SHIRT_COLOR: Vec3 = [0.22, 0.55, 0.85];
@@ -25,7 +28,12 @@ function wrapAngle(angle: number): number {
   return Math.atan2(Math.sin(angle), Math.cos(angle));
 }
 
-export function updatePlayer(player: PlayerState, input: MovementInput, dt: number): void {
+export function updatePlayer(
+  player: PlayerState,
+  input: MovementInput,
+  solids: readonly AABB[],
+  dt: number,
+): void {
   const moveX =
     input.cameraForwardXZ[0] * input.forward + input.cameraRightXZ[0] * input.right;
   const moveZ =
@@ -38,8 +46,18 @@ export function updatePlayer(player: PlayerState, input: MovementInput, dt: numb
 
     player.vx = dirX * MOVE_SPEED;
     player.vz = dirZ * MOVE_SPEED;
-    player.x += player.vx * dt;
-    player.z += player.vz * dt;
+
+    const resolved = moveAndSlideXZ(
+      player.x,
+      player.z,
+      player.vx * dt,
+      player.vz * dt,
+      PLAYER_HALF_WIDTH,
+      PLAYER_HEIGHT,
+      solids,
+    );
+    player.x = resolved.x;
+    player.z = resolved.z;
 
     const targetYaw = Math.atan2(dirX, dirZ);
     const angleDiff = wrapAngle(targetYaw - player.yaw);

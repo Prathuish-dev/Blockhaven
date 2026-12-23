@@ -3,6 +3,15 @@ import { Input } from "./core/input.js";
 import { GameLoop } from "./core/loop.js";
 import { createCubeMesh } from "./core/mesh.js";
 import { Renderer } from "./core/renderer.js";
+import { type AABB, containsPointXZ } from "./game/collision.js";
+import {
+  getDoorCollisionBox,
+  getDoorPrompt,
+  isPlayerInDoorRange,
+  tryToggleDoor,
+  updateDoor,
+} from "./game/door.js";
+import { buildHouseLayout } from "./game/house.js";
 import { drawPlayer, updatePlayer } from "./game/player.js";
 import { createInitialState } from "./game/state.js";
 import { World } from "./game/world.js";
@@ -13,6 +22,11 @@ function showError(message: string): void {
     canvas.hidden = true;
   }
 
+  const promptEl = document.getElementById("prompt");
+  if (promptEl !== null) {
+    promptEl.hidden = true;
+  }
+
   const errorEl = document.getElementById("error");
   if (errorEl !== null) {
     errorEl.textContent = message;
@@ -20,6 +34,30 @@ function showError(message: string): void {
   } else {
     document.body.textContent = message;
   }
+}
+
+function setPrompt(promptEl: HTMLElement | null, text: string | null): void {
+  if (promptEl === null) {
+    return;
+  }
+  if (text === null) {
+    promptEl.hidden = true;
+  } else {
+    promptEl.textContent = text;
+    promptEl.hidden = false;
+  }
+}
+
+function collectSolids(
+  staticBoxes: readonly AABB[],
+  doors: readonly { readonly status: "closed" | "opening" | "open" | "closing" }[],
+  getBox: (index: number) => AABB,
+): AABB[] {
+  const solids: AABB[] = [...staticBoxes];
+  for (let i = 0; i < doors.length; i += 1) {
+    solids.push(getBox(i));
+  }
+  return solids;
 }
 
 function start(): void {
@@ -38,11 +76,20 @@ function start(): void {
     return;
   }
 
+  const promptEl = document.getElementById("prompt");
   const cubeMesh = createCubeMesh(renderer.gl);
   const input = new Input();
   const camera = new OrbitCamera(canvas);
   const state = createInitialState();
-  const world = new World();
+  const layout = buildHouseLayout();
+  const world = new World(layout);
+
+  const staticSolids: readonly AABB[] = layout.boxes
+    .filter((box) => box.solid)
+    .map((box) => box.bounds);
+  const staticSolidsWithoutRoof: readonly AABB[] = layout.boxes
+    .filter((box) => box.solid && box.role !== "roof")
+    .map((box) => box.bounds);
 
   const resize = (): void => {
     const dpr = window.devicePixelRatio || 1;
@@ -54,6 +101,29 @@ function start(): void {
 
   const loop = new GameLoop(
     (fixedDtSeconds: number): void => {
+      const interactPressed = input.consumePress("KeyE");
+      let promptText: string | null = null;
+
+      for (const door of layout.doors) {
+        updateDoor(door, fixedDtSeconds);
+        if (isPlayerInDoorRange(door, state.player.x, state.player.z)) {
+          if (interactPressed) {
+            tryToggleDoor(door);
+          }
+          if (promptText === null) {
+            promptText = getDoorPrompt(door);
+          }
+        }
+      }
+
+      setPrompt(promptEl, promptText);
+
+      const solids = collectSolids(
+        staticSolids,
+        layout.doors,
+        (index: number) => getDoorCollisionBox(layout.doors[index]),
+      );
+
       const forward = (input.isHeld("KeyW") ? 1 : 0) - (input.isHeld("KeyS") ? 1 : 0);
       const right = (input.isHeld("KeyD") ? 1 : 0) - (input.isHeld("KeyA") ? 1 : 0);
 
@@ -65,15 +135,32 @@ function start(): void {
           cameraForwardXZ: camera.getForwardXZ(),
           cameraRightXZ: camera.getRightXZ(),
         },
+        solids,
         fixedDtSeconds,
       );
     },
     (): void => {
-      const target = [state.player.x, state.player.y + 1.15, state.player.z] as const;
-      const viewProjection = camera.getViewProjectionMatrix(target, renderer.aspect);
+      const isInsideHouse = containsPointXZ(
+        layout.interiorBounds,
+        state.player.x,
+        state.player.z,
+      );
+
+      const occluders = collectSolids(
+        isInsideHouse ? staticSolidsWithoutRoof : staticSolids,
+        layout.doors,
+        (index: number) => getDoorCollisionBox(layout.doors[index]),
+      );
+
+      const target = [state.player.x, state.player.y + 1.55, state.player.z] as const;
+      const viewProjection = camera.getViewProjectionMatrix(
+        target,
+        renderer.aspect,
+        occluders,
+      );
 
       renderer.beginFrame(viewProjection);
-      world.draw(renderer, cubeMesh);
+      world.draw(renderer, cubeMesh, isInsideHouse);
       drawPlayer(renderer, cubeMesh, state.player);
     },
   );

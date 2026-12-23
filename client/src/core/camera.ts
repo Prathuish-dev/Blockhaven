@@ -1,3 +1,4 @@
+import { type AABB, castRay } from "../game/collision.js";
 import { type Mat4, type Vec3, lookAt, multiply, perspective } from "./math.js";
 
 const FOV_RADIANS = (60 * Math.PI) / 180;
@@ -7,6 +8,8 @@ const MIN_PITCH = 0.1;
 const MAX_PITCH = 1.4;
 const MIN_DISTANCE = 3.0;
 const MAX_DISTANCE = 18.0;
+const CAMERA_WALL_MARGIN = 0.25;
+const MIN_COLLIDED_DISTANCE = 0.4;
 const ROTATE_SENSITIVITY = 0.006;
 const ZOOM_SENSITIVITY = 0.008;
 
@@ -88,12 +91,33 @@ export class OrbitCamera {
     return [Math.cos(this.yaw), -Math.sin(this.yaw)];
   }
 
-  getViewMatrix(target: Vec3): Mat4 {
+  getViewMatrix(target: Vec3, occluders: readonly AABB[] = []): Mat4 {
     const cosPitch = Math.cos(this.pitch);
+    const dirX = Math.sin(this.yaw) * cosPitch;
+    const dirY = Math.sin(this.pitch);
+    const dirZ = Math.cos(this.yaw) * cosPitch;
+
+    let effectiveDistance = this.distance;
+    if (occluders.length > 0) {
+      const hitDistance = castRay(
+        target[0],
+        target[1],
+        target[2],
+        dirX,
+        dirY,
+        dirZ,
+        this.distance,
+        occluders,
+      );
+      if (hitDistance !== null) {
+        effectiveDistance = Math.max(MIN_COLLIDED_DISTANCE, hitDistance - CAMERA_WALL_MARGIN);
+      }
+    }
+
     const eye: Vec3 = [
-      target[0] + Math.sin(this.yaw) * cosPitch * this.distance,
-      target[1] + Math.sin(this.pitch) * this.distance,
-      target[2] + Math.cos(this.yaw) * cosPitch * this.distance,
+      target[0] + dirX * effectiveDistance,
+      target[1] + dirY * effectiveDistance,
+      target[2] + dirZ * effectiveDistance,
     ];
     return lookAt(eye, target, [0, 1, 0]);
   }
@@ -102,8 +126,12 @@ export class OrbitCamera {
     return perspective(FOV_RADIANS, aspect, NEAR_PLANE, FAR_PLANE);
   }
 
-  getViewProjectionMatrix(target: Vec3, aspect: number): Mat4 {
-    return multiply(this.getProjectionMatrix(aspect), this.getViewMatrix(target));
+  getViewProjectionMatrix(
+    target: Vec3,
+    aspect: number,
+    occluders: readonly AABB[] = [],
+  ): Mat4 {
+    return multiply(this.getProjectionMatrix(aspect), this.getViewMatrix(target, occluders));
   }
 
   dispose(): void {

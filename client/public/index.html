@@ -41,10 +41,32 @@
     #error[hidden] {
       display: none;
     }
+
+    #prompt {
+      position: fixed;
+      left: 50%;
+      bottom: 2.5rem;
+      transform: translateX(-50%);
+      margin: 0;
+      padding: 0.5rem 1rem;
+      border-radius: 6px;
+      background: rgba(16, 22, 32, 0.82);
+      color: #f4f7fb;
+      font-size: 0.95rem;
+      font-weight: 500;
+      letter-spacing: 0.01em;
+      pointer-events: none;
+      user-select: none;
+    }
+
+    #prompt[hidden] {
+      display: none;
+    }
   </style>
 </head>
 <body>
   <canvas id="viewport"></canvas>
+  <p id="prompt" hidden></p>
   <p id="error" hidden></p>
   <script type="module" src="./js/main.js"></script>
 </body>

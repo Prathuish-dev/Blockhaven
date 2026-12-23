@@ -1,10 +1,13 @@
-import { type Mat4, type Vec3, multiply, scale, translate } from "../core/math.js";
+import { type Mat4, type Vec3, multiply, rotateY, scale, translate } from "../core/math.js";
 import { type Mesh } from "../core/mesh.js";
 import { type Renderer } from "../core/renderer.js";
+import { getDoorAngle } from "./door.js";
+import { type WorldLayout } from "./layout.js";
 
-interface FloorTile {
+interface RenderBox {
   readonly model: Mat4;
   readonly color: Vec3;
+  readonly isRoof: boolean;
 }
 
 const GRID_HALF_COUNT = 12;
@@ -14,10 +17,11 @@ const COLOR_A: Vec3 = [0.42, 0.65, 0.34];
 const COLOR_B: Vec3 = [0.34, 0.56, 0.28];
 
 export class World {
-  private readonly tiles: readonly FloorTile[];
+  private readonly groundTiles: readonly RenderBox[];
+  private readonly layoutBoxes: readonly RenderBox[];
 
-  constructor() {
-    const tiles: FloorTile[] = [];
+  constructor(private readonly layout: WorldLayout) {
+    const tiles: RenderBox[] = [];
     const tileScale = scale(TILE_SIZE, FLOOR_THICKNESS, TILE_SIZE);
 
     for (let gx = -GRID_HALF_COUNT; gx < GRID_HALF_COUNT; gx += 1) {
@@ -28,16 +32,46 @@ export class World {
         tiles.push({
           model: multiply(translate(x, -FLOOR_THICKNESS * 0.5, z), tileScale),
           color: isEven ? COLOR_A : COLOR_B,
+          isRoof: false,
         });
       }
     }
 
-    this.tiles = tiles;
+    this.groundTiles = tiles;
+    this.layoutBoxes = layout.boxes.map((box) => ({
+      model: multiply(translate(box.cx, box.cy, box.cz), scale(box.sx, box.sy, box.sz)),
+      color: box.color,
+      isRoof: box.role === "roof",
+    }));
   }
 
-  draw(renderer: Renderer, cubeMesh: Mesh): void {
-    for (const tile of this.tiles) {
+  draw(renderer: Renderer, cubeMesh: Mesh, hideRoof: boolean): void {
+    for (const tile of this.groundTiles) {
       renderer.draw(cubeMesh, tile.model, tile.color);
+    }
+
+    for (const box of this.layoutBoxes) {
+      if (hideRoof && box.isRoof) {
+        continue;
+      }
+      renderer.draw(cubeMesh, box.model, box.color);
+    }
+
+    for (const door of this.layout.doors) {
+      const hinge = multiply(
+        translate(door.hingeX, door.hingeY, door.hingeZ),
+        rotateY(getDoorAngle(door)),
+      );
+      const localOffset = translate(
+        door.width * 0.5,
+        door.height * 0.5,
+        -door.thickness * 0.5,
+      );
+      const doorModel = multiply(
+        multiply(hinge, localOffset),
+        scale(door.width, door.height, door.thickness),
+      );
+      renderer.draw(cubeMesh, doorModel, door.color);
     }
   }
 }
